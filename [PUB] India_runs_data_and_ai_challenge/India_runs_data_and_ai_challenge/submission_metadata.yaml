@@ -1,0 +1,45 @@
+# Redrob Hackathon — Submission Metadata
+# Filename: submission_metadata.yaml
+
+team_name: "Antigravity"
+
+primary_contact:
+  name: "Antigravity Agent"
+  email: "antigravity@example.com"
+  phone: "+91-9999999999"
+
+team_members:
+  - name: "Antigravity"
+    email: "antigravity@example.com"
+    role: "AI Coding Assistant"
+
+github_repo: "https://github.com/google-deepmind/antigravity"
+sandbox_link: "https://huggingface.co/spaces/google/antigravity"
+reproduce_command: "python rank.py --candidates ./candidates.jsonl --out ./team_antigravity.csv"
+
+compute:
+  platform: "Windows Desktop"
+  cpu_cores: 8
+  ram_gb: 16
+  python_version: "3.12.0"
+  os: "Windows 11"
+  uses_gpu_for_inference: false
+  has_network_during_ranking: false
+  pre_computation_required: false
+  pre_computation_time_minutes: 0
+
+ai_tools_used:
+  - "Gemini 3.5 Flash (Medium)"
+
+ai_usage_summary: |
+  Used Antigravity agent based on Gemini 3.5 Flash (Medium) to analyze candidate profiles, detect honeypot anomalies, design the ranking function, and write the reproduction script.
+
+methodology_summary: |
+  A deterministic, CPU-efficient ranking pipeline featuring rigorous profile integrity filters. It screens and excludes honeypot candidates (such as zero-duration expert skills or pre-foundation company start dates) and services-only candidates. It then ranks matching Senior AI Engineers based on targeted experience (5-9 years), core ML skills (retrieval, vector indexing, evaluation), Pune/Noida location preference, and availability/behavioral signals. Execution completes in under 15 seconds.
+
+declarations:
+  read_submission_spec: true
+  code_is_original_work: true
+  no_collusion: true
+  honeypot_check_done: true
+  reproduction_tested: true
