@@ -51,7 +51,7 @@ The SQLite database stores the candidate details in a hybrid document-relational
 * **Relational Columns**: Indexable columns like `years_of_experience`, `location`, `notice_period_days`, and `is_honeypot` are extracted to allow fast relational filters.
 * **Document Column**: The complete candidate profile is stored as a zipped `raw_json` string inside a `TEXT` column, eliminating complex relational joins when retrieving the candidate's full timeline or capability matrix.
 
-### Memory Optimization
+### Memory Caching & Query Execution
 During the FastAPI application startup phase, the cache is populated:
 1. All records are loaded into memory:
    ```sql
@@ -59,20 +59,21 @@ During the FastAPI application startup phase, the cache is populated:
    FROM candidates
    ```
 2. The `raw_json` is parsed once.
-3. Heavy regex and text-searching operations (like scanning for CV/Speech indicators or evaluating nice-to-have skill sets) are processed ahead of time.
-4. Precomputed boolean markers (e.g., `has_embeddings`, `has_vector_db`, `has_python`, `all_service`, etc.) are saved as a lightweight Python dictionary.
+3. Word-boundary regex and keyword-matching operations (such as scanning for evaluation keywords, CV/Speech indicators, or nice-to-have skills) are processed ahead of time via `scoring/features.py`.
+4. Precomputed boolean markers (e.g., `has_embeddings`, `has_vector_db`, `has_python`, `all_service`) are saved as a lightweight Python dictionary.
 
-This caching layer occupies only **~30MB of RAM** for all 100,000 records. Dynamic re-ranking on the active cache bypasses the SQLite I/O pipeline entirely, completing full iteration and scoring in **~12ms to 15ms**.
+> [!NOTE]
+> Because `/api/candidates` filters and scores records from the in-memory cache rather than issuing per-request SQL queries, the SQLite indexes (`idx_yoe`, `idx_score`, `idx_honeypot`, `idx_notice`, `idx_location`) are only used by direct SQLite queries. See `backend/scripts/benchmark.py` for reproducible RAM and latency measurements on your target hardware.
 
 ---
 
-## 3. Algorithmic Candidate Scoring Engine
+## 3. Rule-Based Candidate Scoring Engine
 
-The candidate ranking score is a multi-factor weighted equation matching candidate capabilities against the job description (JD) requirements. 
+The candidate ranking score is a **rule-based, exact-name and keyword** multi-factor weighted equation (not semantic/embedding retrieval).
 
-$$Score = (Score_{YoE} \times w_{YoE}) + (Score_{Skills} \times w_{Skills}) + (Score_{Loc} \times w_{Loc}) + (Score_{Beh} \times w_{Beh}) + Bonus$$
+$$Score = \frac{(Score_{YoE} \times w_{YoE}) + (Score_{Skills} \times w_{Skills}) + (Score_{Loc} \times w_{Loc}) + (Score_{Beh} \times w_{Beh}) + Bonus}{1.0 + Bonus_{max}} \times Penalties$$
 
-The total weights are normalized to sum to $1.0$.
+The factor weights are normalized to sum to $1.0$, and dividing by $1.0 + Bonus_{max}$ ($1.15$) keeps the score strictly within $[0.0, 1.0]$ without hard-clipping ties at $1.0$.
 
 ### 3.1 Experience Scoring ($Score_{YoE}$)
 Experience scoring is parameterized as a step function around the target range (5–9 years):
@@ -216,4 +217,43 @@ Submit recruiter shortlist decisions.
 ```
 
 ### `GET /api/export`
-Generates a CSV ranking of the top 100 candidates based on the specified weights. Matches the hackathon submission format exactly.
+Generates a CSV ranking of the top 100 candidates based on the specified weights (using `heapq.nsmallest` for $O(N \log K)$ top-100 selection). Matches the hackathon submission format exactly.
+
+---
+
+## 6. Current System Profile, Measurable Metrics & Methodology
+
+### 6.1 Current Engineering Profile
+* **Single Source of Truth (`backend/scoring/`)**:
+  * `honeypot.py`: Word-boundary regex matching (`(?<!\w)...(?!\w)`) with C-level substring pre-filters to prevent false positives on `"Motorola Solutions"` (`ola`), `"Credit Suisse"` / `"Accredited"` (`cred`), etc.
+  * `features.py`: Shared feature extraction and word-boundary keyword checks (preventing `"map"` from matching `"roadmap"`/`"heatmap"`/`"sitemap"`, and `"hcl"`/`"tcs"` substring false positives).
+  * `normalization.py`: Bounded additive normalization `(weighted_sum + bonus) / (1.0 + 0.15) * penalty_product` in `[0.0, 1.0]` without top-end clipping ties.
+  * `scoring.py`: Unified `compute_dynamic_score`, `evaluate_candidate`, and `generate_reasoning` imported by both `backend/scripts/ingest.py` and `backend/app/main.py`.
+* **API Hardening (`backend/app/main.py`)**: Explicit `CORS_ORIGINS` allowlist (defaulting to `http://localhost:5173,http://127.0.0.1:5173`) instead of wildcard `*` with credentials; explicit exception handling and logging replacing bare `except: pass`.
+* **Automated Tests (`backend/tests/`)**: 15 `pytest` tests covering positive/negative honeypot cases, word-boundary keyword matching, normalization tie-prevention, ranking metric helpers, and API CORS/endpoints.
+
+### 6.2 Ranking Quality Metrics
+| Metric | Baseline | Current | Notes |
+| --- | --- | --- | --- |
+| `Precision@10` (`Strong` + `Maybe`) | `0.60` | `0.60` | 6 of 10 slots filled; all 6 returned are `Strong` (1) or `Maybe` (5) |
+| `Precision@10` (`Strong` only) | `0.10` | `0.10` | 1 `Strong` candidate in the 50-candidate pool (`CAND_0000031`) |
+| `NDCG@10` | `0.9409` | `0.9409` | Graded relevance: `Strong=2`, `Maybe=1`, `No=0` |
+
+**How Ranking Metrics Were Obtained**:
+1. All 50 candidates in `[PUB] India_runs_data_and_ai_challenge/India_runs_data_and_ai_challenge/sample_candidates.json` were manually labeled against `job_description.txt` as `Strong` (1), `Maybe` (6), or `No` (43) in `backend/eval/eval_set.json`.
+2. `python backend/eval/evaluate.py` scores all 50 candidates with `scoring.scoring.evaluate_candidate`, sorts descending by score, and computes `Precision@10` and `NDCG@10` using exponential gain $(2^{\text{rel}} - 1) / \log_2(\text{rank} + 1)$.
+
+### 6.3 Performance Benchmarks (100,000 Records)
+| Metric | Baseline (Before) | Current (After) | Change |
+| --- | --- | --- | --- |
+| Ingestion Time | `32.24 s` | `61.69 s` | `+29.45 s` (word-boundary regexes + feature checks) |
+| SQLite DB Size | `595.84 MB` | `595.84 MB` | Unchanged |
+| Cache Load Time | `13.01 s` | `32.98 s` | `+19.97 s` (precomputed `search_text`/`loc_lower` + regexes) |
+| Cache RAM Delta | `226.64 MB` | `249.75 MB` | `+23.11 MB` (total RSS `306.99 MB`) |
+| Cold API p50 / p95 | `13,736.09 ms` / `14,655.74 ms` | `33,083.77 ms` / `34,305.36 ms` | Reflects cache reload on cold start |
+| Warm API p50 / p95 | `309.13 ms` / `320.04 ms` | `257.20 ms` / `270.00 ms` | **-16.8% p50** / **-15.6% p95** |
+| Re-rank p50 / p95 | `294.97 ms` / `311.13 ms` | `248.59 ms` / `258.10 ms` | **-15.7% p50** / **-17.0% p95** |
+
+**How Performance Metrics Were Obtained**:
+* Measured with `python backend/scripts/benchmark.py --count 100000 --warm-iters 20 --cold-iters 3`.
+* Because the full 100k `candidates.jsonl` is not bundled in the repository, `benchmark.py` deterministically replicates the 50 records in `sample_candidates.json` into a 100,000-line temporary JSONL file (`cand_000000`–`cand_099999`), ingests them into a temporary SQLite database, measures process RSS via `psutil.Process.memory_info().rss`, and times `/api/candidates?page=1&limit=50` via FastAPI `TestClient` with `time.perf_counter()`.
