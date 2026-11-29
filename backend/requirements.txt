@@ -6,3 +6,5 @@ pandas==2.2.3
 numpy==2.2.5
 prometheus-client>=0.20.0
 prometheus-fastapi-instrumentator>=7.0.0
+sentence-transformers>=3.0.0
+faiss-cpu>=1.8.0

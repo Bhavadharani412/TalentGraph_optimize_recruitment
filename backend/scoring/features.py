@@ -137,6 +137,17 @@ def extract_candidate_features(
     has_embeddings = bool(skill_names & EMBEDDINGS_SKILLS)
     has_vector_db = bool(skill_names & VECTOR_DB_SKILLS)
     has_python = "python" in skill_names
+    has_semantic_ml_equiv = bool(
+        skill_names
+        & {
+            "recommendation systems",
+            "haystack",
+            "rag",
+            "information retrieval",
+            "fine-tuning llms",
+            "hugging face transformers",
+        }
+    )
 
     text_parts = [profile.get("summary") or "", profile.get("headline") or ""]
     text_parts.extend((j.get("description") or "") for j in history)
@@ -220,6 +231,7 @@ def extract_candidate_features(
         "has_vector_db": has_vector_db,
         "has_python": has_python,
         "has_eval": has_eval,
+        "has_semantic_ml_equiv": has_semantic_ml_equiv,
         "nice_matches": nice_matches,
         "has_product": has_product,
         "all_service": all_service,

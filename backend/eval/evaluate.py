@@ -1,4 +1,4 @@
-"""Offline ranking evaluation script (Precision@10, NDCG@10).
+"""Offline ranking evaluation script comparing lexical rule-based vs. hybrid 384-d semantic scoring.
 
 Usage:
     python eval/evaluate.py
@@ -54,7 +54,7 @@ def ndcg_at_k(ranked_ids: list[str], labels: dict[str, str], k: int = 10) -> flo
     return actual_dcg / ideal_dcg
 
 
-def evaluate_current_ranker() -> dict:
+def evaluate_current_ranker(use_semantic: bool = True) -> dict:
     with open(EVAL_SET_PATH, "r", encoding="utf-8") as f:
         eval_data = json.load(f)
     labels = {cid: info["label"] for cid, info in eval_data["candidates"].items()}
@@ -62,18 +62,47 @@ def evaluate_current_ranker() -> dict:
     with open(SAMPLE_PATH, "r", encoding="utf-8") as f:
         candidates = json.load(f)
 
-    # Use unified scoring if available, else fall back to ingest.evaluate_candidate
-    try:
-        from scoring.scoring import evaluate_candidate
-        source = "scoring.scoring"
-    except ImportError:
-        from scripts.ingest import evaluate_candidate
-        source = "scripts.ingest"
+    from scoring.embeddings import (
+        DEFAULT_JD_QUERY,
+        FaissCandidateIndex,
+        build_candidate_text,
+        embed_text,
+        embed_texts,
+    )
+    from scoring.scoring import evaluate_candidate
+
+    sem_scores_by_id: dict[str, float] = {}
+    if use_semantic:
+        cids = [c["candidate_id"] for c in candidates]
+        texts = [build_candidate_text(c) for c in candidates]
+        mat = embed_texts(texts, enrich=False)
+        index = FaissCandidateIndex()
+        index.build(cids, mat)
+        q_vec = embed_text(DEFAULT_JD_QUERY)
+        sims = index.score_all(q_vec)
+        sem_scores_by_id = {cid: float(sims[idx]) for idx, cid in enumerate(cids)}
 
     scored = []
     for cand in candidates:
         cid = cand["candidate_id"]
-        score, reasoning = evaluate_candidate(cand)
+        if use_semantic:
+            score, reasoning = evaluate_candidate(cand, semantic_score=sem_scores_by_id.get(cid))
+        else:
+            # Pure lexical baseline disables semantic fallback
+            cand_copy = dict(cand)
+            score, reasoning = evaluate_candidate(cand_copy, semantic_score=0.0, jd_query=None)
+            # Re-score strictly with rule-based weight when semantic is disabled
+            from scoring.features import extract_candidate_features
+            from scoring.honeypot import is_honeypot
+            from scoring.scoring import compute_dynamic_score
+
+            hp, _ = is_honeypot(cand)
+            if not hp:
+                feat = extract_candidate_features(cand)
+                feat["has_semantic_ml_equiv"] = False
+                score = compute_dynamic_score(feat, semantic_score=None)
+            else:
+                score = None
         if score is not None:
             scored.append((cid, score, reasoning))
 
@@ -81,7 +110,8 @@ def evaluate_current_ranker() -> dict:
     ranked_ids = [x[0] for x in scored]
 
     return {
-        "scorer": source,
+        "scorer": "scoring.scoring",
+        "mode": "hybrid_semantic_60_40" if use_semantic else "lexical_rule_based",
         "evaluated_pool": len(candidates),
         "returned_count": len(ranked_ids),
         "precision_at_10_relevant": round(precision_at_k(ranked_ids, labels, k=10, min_grade=1), 4),
@@ -95,4 +125,6 @@ def evaluate_current_ranker() -> dict:
 
 
 if __name__ == "__main__":
-    print(json.dumps(evaluate_current_ranker(), indent=2))
+    baseline = evaluate_current_ranker(use_semantic=False)
+    hybrid = evaluate_current_ranker(use_semantic=True)
+    print(json.dumps({"lexical_baseline": baseline, "hybrid_semantic": hybrid}, indent=2))

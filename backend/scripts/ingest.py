@@ -9,6 +9,13 @@ BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
+from scoring.embeddings import (
+    DEFAULT_JD_QUERY,
+    build_candidate_text,
+    embed_text,
+    embed_texts,
+    serialize_embedding,
+)
 from scoring.honeypot import is_honeypot
 from scoring.scoring import evaluate_candidate
 
@@ -41,6 +48,12 @@ def init_db(db_path: str) -> sqlite3.Connection:
         recruiter_response_rate REAL,
         github_activity_score REAL,
         raw_json TEXT
+    )
+    """)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS candidate_embeddings (
+        candidate_id TEXT PRIMARY KEY,
+        embedding BLOB
     )
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_yoe ON candidates(years_of_experience)")
@@ -76,6 +89,8 @@ def main() -> None:
     inserted = 0
     errors = 0
     batch = []
+    embedding_batch = []
+    jd_vec = embed_text(DEFAULT_JD_QUERY)
     start_time = datetime.now()
 
     with open(candidates_file, "r", encoding="utf-8") as f:
@@ -87,9 +102,13 @@ def main() -> None:
                 cand = json.loads(line)
                 count += 1
 
+                cand_text = build_candidate_text(cand)
+                cand_vec = embed_text(cand_text, enrich=False)
+                sem_score = float(max(0.0, min(1.0, float(cand_vec @ jd_vec))))
+
                 honeypot, hp_reason = is_honeypot(cand)
                 if not honeypot:
-                    eval_res = evaluate_candidate(cand)
+                    eval_res = evaluate_candidate(cand, semantic_score=sem_score)
                     if eval_res[0] is not None:
                         score, reasoning = eval_res
                     else:
@@ -100,9 +119,10 @@ def main() -> None:
 
                 profile = cand.get("profile", {})
                 signals = cand.get("redrob_signals", {})
+                cid = cand.get("candidate_id")
 
                 batch.append((
-                    cand.get("candidate_id"),
+                    cid,
                     profile.get("anonymized_name"),
                     profile.get("headline"),
                     profile.get("summary"),
@@ -122,19 +142,25 @@ def main() -> None:
                     signals.get("github_activity_score", -1.0),
                     json.dumps(cand),
                 ))
+                embedding_batch.append((cid, serialize_embedding(cand_vec)))
 
                 if len(batch) >= 2000:
                     cursor.executemany(
                         "INSERT OR REPLACE INTO candidates VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         batch,
                     )
+                    cursor.executemany(
+                        "INSERT OR REPLACE INTO candidate_embeddings VALUES (?, ?)",
+                        embedding_batch,
+                    )
                     conn.commit()
                     inserted += len(batch)
                     batch = []
+                    embedding_batch = []
 
                     elapsed = max(0.001, (datetime.now() - start_time).total_seconds())
                     logger.info(
-                        "Processed %d lines. Ingested %d candidates. (Rate: %.1f/sec)",
+                        "Processed %d lines. Ingested %d candidates with 384-d embeddings. (Rate: %.1f/sec)",
                         count,
                         inserted,
                         inserted / elapsed,
@@ -148,6 +174,10 @@ def main() -> None:
             cursor.executemany(
                 "INSERT OR REPLACE INTO candidates VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 batch,
+            )
+            cursor.executemany(
+                "INSERT OR REPLACE INTO candidate_embeddings VALUES (?, ?)",
+                embedding_batch,
             )
             conn.commit()
             inserted += len(batch)

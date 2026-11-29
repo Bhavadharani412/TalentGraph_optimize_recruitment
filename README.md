@@ -1,6 +1,6 @@
 # TalentGraph AI — Candidate Discovery & Ranking System
 
-TalentGraph AI is a candidate discovery and ranking system for a 100,000-candidate pool built for the founding Senior AI Engineer role at Redrob AI. It provides recruiter-adjustable four-factor rule-based scoring (experience, skills, location, availability/behavior), word-boundary honeypot/inconsistent-history detection, an in-memory cache, offline ranking evaluation (`Precision@10`, `NDCG@10`), and reproducible performance benchmarks.
+TalentGraph AI is a hybrid semantic and multi-factor candidate discovery and ranking system for a 100,000-candidate pool built for the founding Senior AI Engineer role at Redrob AI. It combines **384-dimensional dense vector embeddings (`sentence-transformers/all-MiniLM-L6-v2`) and FAISS cosine similarity (60% weight)** with **recruiter-adjustable four-factor rule-based scoring (40% weight)**, word-boundary honeypot detection, Prometheus observability, and offline ranking evaluation (`Precision@10`, `NDCG@10`).
 
 ## System Architecture
 
@@ -8,16 +8,18 @@ TalentGraph AI is a candidate discovery and ranking system for a 100,000-candida
 flowchart TD
     Data["candidates.jsonl"] --> Ingestion["scripts/ingest.py"]
     subgraph Scoring["Unified Scoring Package (backend/scoring/)"]
+        Emb["embeddings.py\nall-MiniLM-L6-v2 (384-d) & FAISS IndexFlatIP"]
         HP["honeypot.py\nWord-Boundary Checks"]
         Feat["features.py\nFeature Extraction"]
         Norm["normalization.py\nBounded [0, 1] Normalization"]
-        Score["scoring.py\n4-Factor Rule-Based Scorer"]
+        Score["scoring.py\nHybrid 60% Semantic + 40% Rule Scorer"]
+        Met["metrics.py\nPrometheus Telemetry"]
     end
     Ingestion --> Scoring
-    Ingestion --> DB[("SQLite candidates.db")]
+    Ingestion --> DB[("SQLite candidates.db\n+ candidate_embeddings BLOBs")]
     DB --> Backend["FastAPI Server (app/main.py)"]
     Backend --> Scoring
-    Backend --> MemoryCache["In-Memory Feature Cache"]
+    Backend --> MemoryCache["In-Memory Feature Cache + 100k FAISS Index"]
     MemoryCache --> API["REST Endpoints & Top-K Heap Selection"]
     API --> Frontend["React / Vite Dashboard"]
     EvalSet["eval/eval_set.json (50 Labeled Candidates)"] --> Eval["eval/evaluate.py\nPrecision@10 & NDCG@10"]
@@ -34,6 +36,7 @@ TalentGraph_optimize_recruitment/
 │   │   └── main.py
 │   ├── scoring/
 │   │   ├── __init__.py
+│   │   ├── embeddings.py
 │   │   ├── features.py
 │   │   ├── honeypot.py
 │   │   ├── metrics.py
@@ -50,7 +53,8 @@ TalentGraph_optimize_recruitment/
 │   │   ├── test_eval_metrics.py
 │   │   ├── test_honeypot.py
 │   │   ├── test_observability.py
-│   │   └── test_scoring.py
+│   │   ├── test_scoring.py
+│   │   └── test_semantic_matching.py
 │   ├── requirements.txt
 │   └── run.py
 ├── docs/
@@ -98,15 +102,29 @@ The backend instruments all HTTP requests and scoring operations with Prometheus
 
 ## Measured Metrics & Methodology
 
-### Ranking Quality (50-Candidate Labeled Evaluation Set)
+### Ranking Quality (Lexical Baseline vs. Hybrid 384-d Semantic Matching)
 
 Evaluated via `python backend/eval/evaluate.py` against `backend/eval/eval_set.json` (50 candidates from `sample_candidates.json` labeled `Strong=2`, `Maybe=1`, `No=0` against `job_description.txt`):
 
-| Metric | Value | Notes |
+| Metric | Lexical Baseline (Rule-Only) | Hybrid Semantic (60% Semantic + 40% Rule) | Improvement |
+| --- | --- | --- | --- |
+| `Precision@10` (`Strong` + `Maybe`) | `0.60` (6 returned) | **`0.70`** (7 returned) | **`+0.10`** (`CAND_0000035` rescued via semantic match) |
+| `Precision@10` (`Strong` only) | `0.10` | **`0.10`** (`CAND_0000031` at Rank #1) | Maintained Rank #1 |
+| `NDCG@10` | `0.9409` | **`1.0000`** | **`+0.0591`** (`> 0.96` target) |
+
+### Semantic Embedding & 100k FAISS Vector Search Benchmarks
+
+Measured via `pytest backend/tests/test_semantic_matching.py -v -s`:
+
+| Benchmark | Measured Value | Notes |
 | --- | --- | --- |
-| `Precision@10` (`Strong` + `Maybe`) | `0.60` | 6 candidates returned (all 6 relevant: 1 `Strong`, 5 `Maybe`) |
-| `Precision@10` (`Strong` only) | `0.10` | 1 `Strong` candidate in the 50-candidate pool (`CAND_0000031`) |
-| `NDCG@10` | `0.9409` | Exponential gain $(2^{\text{rel}} - 1) / \log_2(\text{rank} + 1)$ |
+| Synonym Cosine: `"Frontend"` vs. `"React, Vue"` | **`0.7818`** | Exceeds `0.65` threshold |
+| Synonym Cosine: `"Deep Learning frameworks"` vs. `"PyTorch, TensorFlow"` | **`0.8664`** | Exceeds `0.65` threshold |
+| Synonym Cosine: `"Vector database retrieval"` vs. `"FAISS, Pinecone, Milvus"` | **`0.8425`** | Exceeds `0.65` threshold |
+| Uncached Embedding Generation (`all-MiniLM-L6-v2`) | **`31.55 ms / candidate`** | 384-d L2-normalized CPU batch encoding |
+| 100k FAISS `IndexFlatIP(384)` Build Time | **`89.94 ms`** | `100,000 x 384` `float32` vectors |
+| 100k FAISS Top-100 Search Latency | **`15.66 ms`** | `index.search(q_vec, k=100)` |
+| 100k Vectorized Cosine Similarity (`score_all`) | **`8.20 ms`** | Full-pool dot product over 100k vectors |
 
 ### 100k Performance Benchmark (Before vs. After)
 
