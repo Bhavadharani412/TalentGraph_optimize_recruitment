@@ -4,3 +4,5 @@ uvicorn==0.49.0
 pydantic==2.12.0b1
 pandas==2.2.3
 numpy==2.2.5
+prometheus-client>=0.20.0
+prometheus-fastapi-instrumentator>=7.0.0
