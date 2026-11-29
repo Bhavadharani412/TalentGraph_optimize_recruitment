@@ -7,6 +7,7 @@ import os
 import sqlite3
 import sys
 
+import numpy as np
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -17,6 +18,15 @@ if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
 from app.config import DB_PATH
+from scoring.embeddings import (
+    DEFAULT_JD_QUERY,
+    EMBEDDING_DIM,
+    FaissCandidateIndex,
+    build_candidate_text,
+    deserialize_embedding,
+    embed_text,
+    embed_texts,
+)
 from scoring.features import extract_candidate_features
 from scoring.metrics import (
     CACHE_HITS_TOTAL,
@@ -51,15 +61,16 @@ app.add_middleware(
 )
 
 CANDIDATES_CACHE: list[dict] = []
+FAISS_INDEX = FaissCandidateIndex(EMBEDDING_DIM)
 
 
 def preprocess_candidates() -> None:
-    global CANDIDATES_CACHE
+    global CANDIDATES_CACHE, FAISS_INDEX
     if not os.path.exists(DB_PATH):
         logger.warning("Database not found at %s! Please check your configuration.", DB_PATH)
         return
 
-    logger.info("Loading database cache into memory...")
+    logger.info("Loading database cache and 384-d FAISS vector index into memory...")
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
 
@@ -69,14 +80,30 @@ def preprocess_candidates() -> None:
         conn.close()
         return
 
-    cursor.execute(
-        "SELECT candidate_id, is_honeypot, honeypot_reason, base_score, base_reasoning, raw_json FROM candidates"
-    )
+    cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='candidate_embeddings'")
+    has_emb_table = bool(cursor.fetchone())
+
+    if has_emb_table:
+        cursor.execute(
+            """
+            SELECT c.candidate_id, c.is_honeypot, c.honeypot_reason, c.base_score, c.base_reasoning, c.raw_json, e.embedding
+            FROM candidates c
+            LEFT JOIN candidate_embeddings e ON c.candidate_id = e.candidate_id
+            """
+        )
+    else:
+        cursor.execute(
+            "SELECT candidate_id, is_honeypot, honeypot_reason, base_score, base_reasoning, raw_json, NULL FROM candidates"
+        )
     rows = cursor.fetchall()
     conn.close()
 
     temp_cache = []
-    for cand_id, is_hp, hp_reason, b_score, b_reason, raw in rows:
+    vectors: list[np.ndarray | None] = []
+    missing_indices: list[int] = []
+    missing_texts: list[str] = []
+
+    for cand_id, is_hp, hp_reason, b_score, b_reason, raw, emb_blob in rows:
         try:
             cand = json.loads(raw)
         except (json.JSONDecodeError, TypeError) as exc:
@@ -89,11 +116,33 @@ def preprocess_candidates() -> None:
             base_score=b_score,
             base_reasoning=b_reason,
         )
+        vec = deserialize_embedding(emb_blob)
+        idx = len(temp_cache)
+        if vec is None:
+            missing_indices.append(idx)
+            missing_texts.append(build_candidate_text(cand))
+        vectors.append(vec)
         temp_cache.append(features)
+
+    if missing_texts:
+        computed_vecs = embed_texts(missing_texts, enrich=False)
+        for list_pos, cache_idx in enumerate(missing_indices):
+            vectors[cache_idx] = computed_vecs[list_pos]
+
+    if temp_cache:
+        mat = np.vstack([v for v in vectors if v is not None]).astype(np.float32)
+        cids = [c["candidate_id"] for c in temp_cache]
+        FAISS_INDEX.build(cids, mat)
+        default_jd_vec = embed_text(DEFAULT_JD_QUERY)
+        default_sims = FAISS_INDEX.score_all(default_jd_vec)
+        for idx, item in enumerate(temp_cache):
+            item["semantic_score"] = float(default_sims[idx])
+    else:
+        FAISS_INDEX.build([], np.zeros((0, EMBEDDING_DIM), dtype=np.float32))
 
     CANDIDATES_CACHE = temp_cache
     CACHE_SIZE_GAUGE.set(len(CANDIDATES_CACHE))
-    logger.info("Cache loaded successfully: %d items.", len(CANDIDATES_CACHE))
+    logger.info("Cache and FAISS index loaded successfully: %d items.", len(CANDIDATES_CACHE))
 
 
 def ensure_feedback_table() -> None:
@@ -205,6 +254,7 @@ def list_candidates(
     include_honeypots: bool = False,
     skill: str | None = None,
     location_pref: str | None = None,
+    jd_query: str | None = None,
     w_exp: float = 0.25,
     w_skills: float = 0.45,
     w_loc: float = 0.15,
@@ -220,6 +270,11 @@ def list_candidates(
 
     nw_exp, nw_skills, nw_loc, nw_beh = normalize_weights(w_exp, w_skills, w_loc, w_beh)
 
+    query_sims: np.ndarray | None = None
+    if jd_query and jd_query.strip():
+        q_vec = embed_text(jd_query.strip())
+        query_sims = FAISS_INDEX.score_all(q_vec)
+
     filtered = []
     search_lower = search.strip().lower()
     skill_lower = skill.strip().lower() if skill else None
@@ -227,7 +282,7 @@ def list_candidates(
 
     honeypots_encountered = 0
     scored_count = 0
-    for cand in CANDIDATES_CACHE:
+    for idx, cand in enumerate(CANDIDATES_CACHE):
         if cand["is_honeypot"]:
             honeypots_encountered += 1
             if not include_honeypots:
@@ -243,12 +298,16 @@ def list_candidates(
         if search_lower and search_lower not in cand["search_text"]:
             continue
 
+        sem_score = float(query_sims[idx]) if query_sims is not None else cand.get("semantic_score")
+
         if cand["is_honeypot"]:
             score = 0.0
             reasoning = f"Excluded: Honeypot ({cand['honeypot_reason']})"
         else:
             scored_count += 1
-            score = compute_dynamic_score(cand, nw_exp, nw_skills, nw_loc, nw_beh)
+            score = compute_dynamic_score(
+                cand, nw_exp, nw_skills, nw_loc, nw_beh, semantic_score=sem_score
+            )
             if score is None:
                 continue
             reasoning = cand["base_reasoning"]
@@ -263,6 +322,7 @@ def list_candidates(
             "current_title": cand["current_title"],
             "notice_period_days": cand["notice_period_days"],
             "score": score,
+            "semantic_score": round(sem_score, 4) if sem_score is not None else None,
             "reasoning": reasoning,
             "is_honeypot": cand["is_honeypot"],
             "honeypot_reason": cand["honeypot_reason"],

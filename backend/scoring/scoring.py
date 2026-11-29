@@ -1,10 +1,11 @@
-"""Single source of truth for candidate scoring and reasoning generation."""
+"""Single source of truth for hybrid (60% semantic + 40% rule-based) candidate scoring."""
 
 from typing import Any
 
+from .embeddings import DEFAULT_JD_QUERY, build_candidate_text, embed_text, semantic_similarity_texts
 from .features import extract_candidate_features
 from .honeypot import is_honeypot
-from .normalization import combine_and_normalize_score, normalize_weights
+from .normalization import MAX_BONUS, combine_and_normalize_score, normalize_weights
 
 PREFERRED_CITIES = (
     "pune",
@@ -18,6 +19,21 @@ PREFERRED_CITIES = (
     "faridabad",
 )
 TIER1_EXTRA_CITIES = ("bangalore", "chennai", "kolkata")
+
+SEMANTIC_WEIGHT = 0.60
+RULE_WEIGHT = 0.40
+SEMANTIC_QUALIFICATION_THRESHOLD = 0.35
+
+_ENGINEERING_TITLE_KEYWORDS = (
+    "engineer",
+    "developer",
+    "scientist",
+    "researcher",
+    "ml",
+    "ai",
+    "data",
+    "architect",
+)
 
 
 def _compute_yoe_score(yoe: float) -> float:
@@ -78,14 +94,21 @@ def _compute_behavioral_score(cand: dict[str, Any]) -> float:
     return notice_mult * active_mult * resp_mult
 
 
+def _is_engineering_title(title: str) -> bool:
+    t = (title or "").lower()
+    return any(k in t for k in _ENGINEERING_TITLE_KEYWORDS)
+
+
 def compute_dynamic_score(
     cand: dict[str, Any],
     w_exp: float = 0.25,
     w_skills: float = 0.45,
     w_loc: float = 0.15,
     w_beh: float = 0.15,
+    semantic_score: float | None = None,
+    semantic_weight: float = SEMANTIC_WEIGHT,
 ) -> float | None:
-    """Score a preprocessed candidate feature dict with normalized weights."""
+    """Compute hybrid candidate score combining dense vector cosine similarity and 4-factor rule score."""
     if cand["all_service"]:
         return None
 
@@ -94,7 +117,15 @@ def compute_dynamic_score(
     if loc_score <= 0.1:
         return None
 
-    if not (cand["has_embeddings"] or cand["has_vector_db"] or cand["has_eval"]):
+    sem_val = semantic_score if semantic_score is not None else cand.get("semantic_score")
+    has_lexical_core = bool(cand["has_embeddings"] or cand["has_vector_db"] or cand["has_eval"])
+    has_semantic_core = bool(
+        cand.get("has_semantic_ml_equiv")
+        and _is_engineering_title(cand.get("current_title", ""))
+        and (sem_val is None or sem_val >= SEMANTIC_QUALIFICATION_THRESHOLD)
+    )
+
+    if not (has_lexical_core or has_semantic_core):
         return None
 
     yoe_score = _compute_yoe_score(cand["years_of_experience"])
@@ -102,6 +133,8 @@ def compute_dynamic_score(
     skill_score = 0.0
     if cand["has_embeddings"]:
         skill_score += 0.25
+    elif has_semantic_core:
+        skill_score += 0.20
     if cand["has_vector_db"]:
         skill_score += 0.25
     if cand["has_python"]:
@@ -133,7 +166,18 @@ def compute_dynamic_score(
         * cand["langchain_penalty"]
         * cand["research_penalty"]
     )
-    return combine_and_normalize_score(weighted_sum, bonus, penalty_product)
+
+    rule_normalized = combine_and_normalize_score(weighted_sum, bonus, 1.0, max_bonus=MAX_BONUS)
+
+    if sem_val is not None:
+        bounded_sem = max(0.0, min(1.0, float(sem_val)))
+        sw = max(0.0, min(1.0, float(semantic_weight)))
+        # Calibrate semantic similarity with multi-factor readiness (YOE, location, availability)
+        calibrated_sem = min(1.0, bounded_sem * (0.4 + 0.9 * rule_normalized))
+        hybrid_base = (sw * calibrated_sem) + ((1.0 - sw) * rule_normalized)
+        return hybrid_base * max(0.0, min(1.0, penalty_product))
+
+    return rule_normalized * max(0.0, min(1.0, penalty_product))
 
 
 def generate_reasoning(features: dict[str, Any]) -> str:
@@ -150,6 +194,8 @@ def generate_reasoning(features: dict[str, Any]) -> str:
         techs.append("vector database indexing")
     if features["has_eval"]:
         techs.append("ranking evaluation frameworks")
+    if not techs and features.get("has_semantic_ml_equiv"):
+        techs.append("recommendation and retrieval systems")
 
     tech_phrase = " and ".join(techs) if techs else "applied machine learning"
     background = (
@@ -173,8 +219,10 @@ def evaluate_candidate(
     w_skills: float = 0.45,
     w_loc: float = 0.15,
     w_beh: float = 0.15,
+    semantic_score: float | None = None,
+    jd_query: str | None = None,
 ) -> tuple[float | None, str]:
-    """Run honeypot check + feature extraction + scoring on a raw candidate dict."""
+    """Run honeypot check + feature extraction + hybrid scoring on a raw candidate dict."""
     honeypot, hp_reason = is_honeypot(cand)
     if honeypot:
         return None, f"Honeypot: {hp_reason}"
@@ -187,9 +235,21 @@ def evaluate_candidate(
     if loc_score <= 0.1:
         return None, "Outside India and unwilling to relocate"
 
-    if not (features["has_embeddings"] or features["has_vector_db"] or features["has_eval"]):
+    if semantic_score is None and jd_query is not None:
+        cand_text = build_candidate_text(cand)
+        semantic_score = semantic_similarity_texts(jd_query or DEFAULT_JD_QUERY, cand_text)
+
+    features["semantic_score"] = semantic_score
+    score = compute_dynamic_score(
+        features,
+        w_exp=w_exp,
+        w_skills=w_skills,
+        w_loc=w_loc,
+        w_beh=w_beh,
+        semantic_score=semantic_score,
+    )
+    if score is None:
         return None, "No core ML/retrieval/eval skills"
 
-    score = compute_dynamic_score(features, w_exp=w_exp, w_skills=w_skills, w_loc=w_loc, w_beh=w_beh)
     reasoning = generate_reasoning(features)
     return score, reasoning
