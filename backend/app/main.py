@@ -76,9 +76,30 @@ def preprocess_candidates() -> None:
 
     cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='candidates'")
     if not cursor.fetchone():
-        logger.warning("Candidates table does not exist. Waiting for ingestion...")
         conn.close()
-        return
+        logger.info("Candidates table does not exist; seeding from sample_candidates.json if available...")
+        try:
+            import scripts.ingest as ingest_mod
+
+            repo_dir = os.path.dirname(BACKEND_DIR)
+            sample_path = os.path.join(
+                repo_dir,
+                "[PUB] India_runs_data_and_ai_challenge",
+                "India_runs_data_and_ai_challenge",
+                "sample_candidates.json",
+            )
+            if os.path.exists(sample_path) and os.path.abspath(DB_PATH) == os.path.abspath(
+                os.path.join(BACKEND_DIR, "database", "candidates.db")
+            ):
+                ingest_mod.main()
+                conn = sqlite3.connect(DB_PATH)
+                cursor = conn.cursor()
+            else:
+                logger.warning("Candidates table does not exist. Waiting for ingestion...")
+                return
+        except Exception as exc:
+            logger.warning("Auto-seeding skipped: %s", exc)
+            return
 
     cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='candidate_embeddings'")
     has_emb_table = bool(cursor.fetchone())
@@ -167,6 +188,18 @@ def ensure_feedback_table() -> None:
 def startup_event() -> None:
     ensure_feedback_table()
     preprocess_candidates()
+
+
+@app.get("/")
+def root_info():
+    return {
+        "service": "TalentGraph AI API",
+        "version": "1.2.0",
+        "status": "ok",
+        "candidates_loaded": len(CANDIDATES_CACHE),
+        "docs_url": "/docs",
+        "endpoints": ["/api/stats", "/api/candidates", "/api/feedback", "/api/export", "/metrics"],
+    }
 
 
 class FeedbackModel(BaseModel):
