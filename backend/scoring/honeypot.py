@@ -5,6 +5,8 @@ import re
 from datetime import datetime
 from typing import Any
 
+from .metrics import HONEYPOT_FLAGS_TOTAL
+
 logger = logging.getLogger(__name__)
 
 FOUNDATION_YEARS: dict[str, int] = {
@@ -70,8 +72,8 @@ def match_company_foundation(company_name: str) -> tuple[str, int] | None:
     return None
 
 
-def is_honeypot(cand: dict[str, Any]) -> tuple[bool, str]:
-    """Detect inconsistent or fabricated candidate profiles."""
+def _detect_honeypot(cand: dict[str, Any]) -> tuple[bool, str]:
+    """Internal helper to detect inconsistent or fabricated candidate profiles."""
     profile = cand.get("profile", {})
     skills = cand.get("skills", [])
     history = cand.get("career_history", [])
@@ -159,3 +161,11 @@ def is_honeypot(cand: dict[str, Any]) -> tuple[bool, str]:
             return True, f"Worked at {company} in {start_year} before it was founded in {f_year}"
 
     return False, ""
+
+
+def is_honeypot(cand: dict[str, Any]) -> tuple[bool, str]:
+    """Detect inconsistent or fabricated candidate profiles and increment Prometheus counter."""
+    flagged, reason = _detect_honeypot(cand)
+    if flagged:
+        HONEYPOT_FLAGS_TOTAL.labels(source="detector").inc()
+    return flagged, reason

@@ -18,12 +18,21 @@ if BACKEND_DIR not in sys.path:
 
 from app.config import DB_PATH
 from scoring.features import extract_candidate_features
+from scoring.metrics import (
+    CACHE_HITS_TOTAL,
+    CACHE_MISSES_TOTAL,
+    CACHE_SIZE_GAUGE,
+    CANDIDATES_SCORED_TOTAL,
+    HONEYPOT_FLAGS_TOTAL,
+    setup_observability,
+)
 from scoring.normalization import normalize_weights
 from scoring.scoring import compute_dynamic_score
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="TalentGraph AI API", version="1.1.0")
+app = FastAPI(title="TalentGraph AI API", version="1.2.0")
+setup_observability(app)
 
 # Restrict CORS to explicit allowed origins instead of wildcard + credentials.
 DEFAULT_CORS_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
@@ -83,6 +92,7 @@ def preprocess_candidates() -> None:
         temp_cache.append(features)
 
     CANDIDATES_CACHE = temp_cache
+    CACHE_SIZE_GAUGE.set(len(CANDIDATES_CACHE))
     logger.info("Cache loaded successfully: %d items.", len(CANDIDATES_CACHE))
 
 
@@ -149,8 +159,10 @@ def get_all_feedback():
 @app.get("/api/stats")
 def get_stats():
     if not CANDIDATES_CACHE:
+        CACHE_MISSES_TOTAL.labels(endpoint="/api/stats").inc()
         return {"loaded": False, "total": 0}
 
+    CACHE_HITS_TOTAL.labels(endpoint="/api/stats").inc()
     total_cand = len(CANDIDATES_CACHE)
     honeypots = sum(1 for c in CANDIDATES_CACHE if c["is_honeypot"] == 1)
     valid_cands = total_cand - honeypots
@@ -199,9 +211,12 @@ def list_candidates(
     w_beh: float = 0.15,
 ):
     if not CANDIDATES_CACHE:
+        CACHE_MISSES_TOTAL.labels(endpoint="/api/candidates").inc()
         preprocess_candidates()
         if not CANDIDATES_CACHE:
             return {"total": 0, "candidates": []}
+    else:
+        CACHE_HITS_TOTAL.labels(endpoint="/api/candidates").inc()
 
     nw_exp, nw_skills, nw_loc, nw_beh = normalize_weights(w_exp, w_skills, w_loc, w_beh)
 
@@ -210,9 +225,13 @@ def list_candidates(
     skill_lower = skill.strip().lower() if skill else None
     loc_lower = location_pref.strip().lower() if location_pref else None
 
+    honeypots_encountered = 0
+    scored_count = 0
     for cand in CANDIDATES_CACHE:
-        if cand["is_honeypot"] and not include_honeypots:
-            continue
+        if cand["is_honeypot"]:
+            honeypots_encountered += 1
+            if not include_honeypots:
+                continue
         if not (min_yoe <= cand["years_of_experience"] <= max_yoe):
             continue
         if cand["notice_period_days"] > max_notice:
@@ -228,6 +247,7 @@ def list_candidates(
             score = 0.0
             reasoning = f"Excluded: Honeypot ({cand['honeypot_reason']})"
         else:
+            scored_count += 1
             score = compute_dynamic_score(cand, nw_exp, nw_skills, nw_loc, nw_beh)
             if score is None:
                 continue
@@ -247,6 +267,11 @@ def list_candidates(
             "is_honeypot": cand["is_honeypot"],
             "honeypot_reason": cand["honeypot_reason"],
         })
+
+    if honeypots_encountered:
+        HONEYPOT_FLAGS_TOTAL.labels(source="api_filter").inc(honeypots_encountered)
+    if scored_count:
+        CANDIDATES_SCORED_TOTAL.inc(scored_count)
 
     total = len(filtered)
     start_idx = max(0, (page - 1) * limit)
@@ -295,9 +320,12 @@ def export_csv(
     w_beh: float = 0.15,
 ):
     if not CANDIDATES_CACHE:
+        CACHE_MISSES_TOTAL.labels(endpoint="/api/export").inc()
         preprocess_candidates()
         if not CANDIDATES_CACHE:
             return {"error": "No data loaded"}
+    else:
+        CACHE_HITS_TOTAL.labels(endpoint="/api/export").inc()
 
     nw_exp, nw_skills, nw_loc, nw_beh = normalize_weights(w_exp, w_skills, w_loc, w_beh)
 
