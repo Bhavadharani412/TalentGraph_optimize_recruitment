@@ -5,6 +5,7 @@
     width="100%"
   />
 </p>
+
 # TalentGraph AI — Hybrid Semantic & Multi-Factor Candidate Intelligence Platform
 
 TalentGraph AI is a full-stack candidate discovery, auditing, and ranking system engineered for high-volume technical recruiting (100,000+ candidate profiles). Designed around the founding **Senior AI Engineer** role at Redrob AI, the platform combines **384-dimensional dense vector embeddings (`sentence-transformers/all-MiniLM-L6-v2`) and FAISS cosine similarity search (60% weight)** with a **recruiter-adjustable four-factor rule-based engine (40% weight)**, deterministic **word-boundary honeypot detection**, **Prometheus telemetry**, and an interactive **React + Vite recruiter dashboard**.
