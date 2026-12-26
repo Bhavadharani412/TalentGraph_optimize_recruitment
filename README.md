@@ -239,6 +239,17 @@ Measured by replicating `sample_candidates.json` into a 100,000-record JSONL fil
 | Warm API `GET /api/candidates` p50 / p95 | `309.13 ms` / `320.04 ms` | **`257.20 ms` / `270.00 ms`** | **-16.8% p50** / **-15.6% p95** |
 | Dynamic Re-Rank (100k) p50 / p95 | `294.97 ms` / `311.13 ms` | **`248.59 ms` / `258.10 ms`** | **-15.7% p50** / **-17.0% p95** |
 
+### 7.4 Learning-to-Rank (LTR) Weight Optimization (`backend/eval/optimize_ranking.py`)
+To replace heuristic weights with data-driven values, `backend/eval/optimize_ranking.py` runs a TPE (Tree-structured Parzen Estimator) study via Optuna:
+- **Tuned Parameters**: `w_exp`, `w_skills`, `w_loc`, `w_beh` (normalized via `normalize_weights` to sum to `1.0`) and `semantic_weight` (`rule_weight = 1.0 - semantic_weight`).
+- **Leakage Prevention**: Deterministically partitions `eval_set.json` (`seed=42`, `val_ratio=0.6`) into a validation split (31 candidates) for Optuna objective evaluation (`NDCG@10`) and an unseen held-out test split (19 candidates) evaluated once at the end.
+- **Persistence & Reproduction**: Trials and best parameters are persisted to a local SQLite study database (`backend/eval/optuna_study.db`, study `talentgraph-ltr-weights`).
+- **Reproduce & Update Config**:
+  ```bash
+  python backend/eval/optimize_ranking.py --n-trials 100 --update-config
+  ```
+  With `--n-trials 100 --seed 42`, the study achieved `1.0000` `NDCG@10` on both the validation split and held-out test split, updating `backend/config/scoring_config.yaml` to `semantic_weight: 0.156`, `rule_weight: 0.844`, and factor weights `(0.149, 0.35, 0.2737, 0.2272)`.
+
 ---
 
 ## 8. Quickstart & Developer Workflows
