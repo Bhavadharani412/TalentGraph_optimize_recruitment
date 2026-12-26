@@ -2,6 +2,12 @@ import React, { useState, useEffect } from 'react';
 import DashboardStats from './components/DashboardStats';
 import CandidateRow from './components/CandidateRow';
 import CandidateDetail from './components/CandidateDetail';
+import {
+  fetchCandidates as apiFetchCandidates,
+  fetchFeedback as apiFetchFeedback,
+  fetchStats as apiFetchStats,
+  getExportUrl,
+} from './api/client';
 
 export default function App() {
   // Candidate list state
@@ -49,22 +55,20 @@ export default function App() {
   }, []);
 
   const fetchStats = () => {
-    fetch('http://127.0.0.1:8000/api/stats')
-      .then((res) => res.json())
+    apiFetchStats()
       .then((data) => setStats(data))
       .catch((err) => console.error('Error fetching stats:', err));
   };
 
   const fetchFeedback = () => {
-    fetch('http://127.0.0.1:8000/api/feedback')
-      .then((res) => res.json())
+    apiFetchFeedback()
       .then((data) => setFeedbackCache(data))
       .catch((err) => console.error('Error fetching feedback:', err));
   };
 
   const fetchCandidates = () => {
     setLoading(true);
-    const query = new URLSearchParams({
+    apiFetchCandidates({
       page,
       limit: 15,
       search,
@@ -75,14 +79,10 @@ export default function App() {
       w_exp: wExp,
       w_skills: wSkills,
       w_loc: wLoc,
-      w_beh: wBeh
-    });
-
-    if (skillFilter) query.append('skill', skillFilter);
-    if (locationFilter) query.append('location_pref', locationFilter);
-
-    fetch(`http://127.0.0.1:8000/api/candidates?${query.toString()}`)
-      .then((res) => res.json())
+      w_beh: wBeh,
+      skill: skillFilter || undefined,
+      location_pref: locationFilter || undefined,
+    })
       .then((data) => {
         setCandidates(data.candidates || []);
         setTotal(data.total || 0);
@@ -111,13 +111,7 @@ export default function App() {
   };
 
   const handleExportCSV = () => {
-    const params = new URLSearchParams({
-      w_exp: wExp,
-      w_skills: wSkills,
-      w_loc: wLoc,
-      w_beh: wBeh
-    });
-    window.open(`http://127.0.0.1:8000/api/export?${params.toString()}`);
+    window.open(getExportUrl({ wExp, wSkills, wLoc, wBeh }));
   };
 
   const totalPages = Math.ceil(total / 15);

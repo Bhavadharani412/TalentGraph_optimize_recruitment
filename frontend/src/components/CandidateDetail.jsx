@@ -1,4 +1,9 @@
 import React, { useState, useEffect } from 'react';
+import {
+  fetchCandidateDetail,
+  generateCandidateReasoning,
+  saveFeedback as apiSaveFeedback,
+} from '../api/client';
 
 const SERVICES_COMPANIES = new Set([
   'infosys', 'wipro', 'tcs', 'tata consultancy services', 'capgemini', 'hcl', 
@@ -23,12 +28,7 @@ export default function CandidateDetail({ candidateId, onClose, onFeedbackSave, 
   const fetchStructuredReasoning = (targetId, forceRefresh = false, signal = undefined) => {
     setLoadingReasoning(true);
     setReasoningError(null);
-    const url = `http://127.0.0.1:8000/api/generate_reasoning/${targetId}${forceRefresh ? '?force_refresh=true' : ''}`;
-    fetch(url, { method: 'POST', signal })
-      .then((res) => {
-        if (!res.ok) throw new Error('Failed to generate structured reasoning');
-        return res.json();
-      })
+    generateCandidateReasoning(targetId, { forceRefresh, signal })
       .then((data) => {
         setAiReasoning(data);
         setLoadingReasoning(false);
@@ -60,11 +60,7 @@ export default function CandidateDetail({ candidateId, onClose, onFeedbackSave, 
     }
 
     // Fetch candidate details
-    fetch(`http://127.0.0.1:8000/api/candidates/${candidateId}`, { signal: controller.signal })
-      .then((res) => {
-        if (!res.ok) throw new Error('Failed to fetch candidate details');
-        return res.json();
-      })
+    fetchCandidateDetail(candidateId, { signal: controller.signal })
       .then((data) => {
         setCandidate(data);
         setLoading(false);
@@ -85,18 +81,8 @@ export default function CandidateDetail({ candidateId, onClose, onFeedbackSave, 
     if (!rating) return;
     setSavingFeedback(true);
     try {
-      const res = await fetch('http://127.0.0.1:8000/api/feedback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          candidate_id: candidateId,
-          rating,
-          notes
-        })
-      });
-      if (res.ok) {
-        onFeedbackSave(candidateId, { rating, notes });
-      }
+      await apiSaveFeedback({ candidateId, rating, notes });
+      onFeedbackSave(candidateId, { rating, notes });
     } catch (e) {
       console.error(e);
     } finally {
