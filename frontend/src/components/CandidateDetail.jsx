@@ -15,12 +15,40 @@ export default function CandidateDetail({ candidateId, onClose, onFeedbackSave, 
   const [notes, setNotes] = useState('');
   const [savingFeedback, setSavingFeedback] = useState(false);
 
+  // LLM-as-a-Judge structured reasoning state
+  const [aiReasoning, setAiReasoning] = useState(null);
+  const [loadingReasoning, setLoadingReasoning] = useState(false);
+  const [reasoningError, setReasoningError] = useState(null);
+
+  const fetchStructuredReasoning = (targetId, forceRefresh = false, signal = undefined) => {
+    setLoadingReasoning(true);
+    setReasoningError(null);
+    const url = `http://127.0.0.1:8000/api/generate_reasoning/${targetId}${forceRefresh ? '?force_refresh=true' : ''}`;
+    fetch(url, { method: 'POST', signal })
+      .then((res) => {
+        if (!res.ok) throw new Error('Failed to generate structured reasoning');
+        return res.json();
+      })
+      .then((data) => {
+        setAiReasoning(data);
+        setLoadingReasoning(false);
+      })
+      .catch((err) => {
+        if (err.name === 'AbortError') return;
+        setReasoningError(err.message);
+        setLoadingReasoning(false);
+      });
+  };
+
   useEffect(() => {
     if (!candidateId) return;
 
+    const controller = new AbortController();
     setLoading(true);
     setCandidate(null);
     setError(null);
+    setAiReasoning(null);
+    setReasoningError(null);
 
     // Initialize feedback
     if (initialFeedback) {
@@ -32,7 +60,7 @@ export default function CandidateDetail({ candidateId, onClose, onFeedbackSave, 
     }
 
     // Fetch candidate details
-    fetch(`http://127.0.0.1:8000/api/candidates/${candidateId}`)
+    fetch(`http://127.0.0.1:8000/api/candidates/${candidateId}`, { signal: controller.signal })
       .then((res) => {
         if (!res.ok) throw new Error('Failed to fetch candidate details');
         return res.json();
@@ -42,9 +70,15 @@ export default function CandidateDetail({ candidateId, onClose, onFeedbackSave, 
         setLoading(false);
       })
       .catch((err) => {
+        if (err.name === 'AbortError') return;
         setError(err.message);
         setLoading(false);
       });
+
+    // Fetch structured LLM-as-a-Judge reasoning asynchronously (with template fallback)
+    fetchStructuredReasoning(candidateId, false, controller.signal);
+
+    return () => controller.abort();
   }, [candidateId, initialFeedback]);
 
   const handleSaveFeedback = async () => {
@@ -199,6 +233,97 @@ export default function CandidateDetail({ candidateId, onClose, onFeedbackSave, 
         <div className="glass-panel" style={{ padding: '16px', marginBottom: '24px', backgroundColor: 'rgba(255,255,255,0.02)' }}>
           <h3 style={{ fontSize: '14px', color: 'var(--primary)', marginBottom: '8px', fontWeight: '600' }}>Executive Summary</h3>
           <p style={{ fontSize: '13px', color: 'var(--text-primary)', lineHeight: '1.6' }}>{profile.summary}</p>
+        </div>
+
+        {/* AI Judge Structured Explainability */}
+        <div className="glass-panel" style={{ padding: '16px', marginBottom: '24px', border: '1px solid rgba(6,182,212,0.25)', backgroundColor: 'rgba(6,182,212,0.04)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '8px' }}>
+            <h3 style={{ fontSize: '14px', color: 'var(--secondary)', fontWeight: '600', margin: 0 }}>
+              AI Judge Assessment
+            </h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              {aiReasoning && (
+                <span style={{
+                  fontSize: '10px',
+                  fontWeight: '600',
+                  padding: '2px 8px',
+                  borderRadius: '10px',
+                  backgroundColor: aiReasoning.source === 'llm' ? 'rgba(16,185,129,0.15)' : 'rgba(245,158,11,0.15)',
+                  color: aiReasoning.source === 'llm' ? 'var(--primary)' : 'var(--accent)',
+                  border: aiReasoning.source === 'llm' ? '1px solid rgba(16,185,129,0.3)' : '1px solid rgba(245,158,11,0.3)',
+                }}>
+                  {aiReasoning.source === 'llm' ? `LLM: ${aiReasoning.model || 'qwen2.5:7b'}` : 'Fallback Reasoning'}
+                </span>
+              )}
+              <button
+                onClick={() => fetchStructuredReasoning(candidateId, true)}
+                disabled={loadingReasoning}
+                className="btn-secondary"
+                style={{ padding: '2px 8px', fontSize: '11px', opacity: loadingReasoning ? 0.6 : 1 }}
+              >
+                {loadingReasoning ? 'Analyzing...' : 'Refresh'}
+              </button>
+            </div>
+          </div>
+
+          {loadingReasoning && !aiReasoning && (
+            <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+              Generating structured candidate analysis...
+            </div>
+          )}
+
+          {reasoningError && !aiReasoning && (
+            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+              Structured AI analysis unavailable ({reasoningError}).
+            </div>
+          )}
+
+          {aiReasoning?.reasoning && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '12px' }}>
+              <div>
+                <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--primary)', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Match Strengths
+                </div>
+                <ul style={{ margin: 0, paddingLeft: '18px', color: 'var(--text-primary)', lineHeight: '1.5' }}>
+                  {aiReasoning.reasoning.match_strengths.map((item, idx) => (
+                    <li key={idx}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <div>
+                <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--accent)', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Missing Skills / Gaps
+                </div>
+                {aiReasoning.reasoning.missing_skills.length > 0 ? (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                    {aiReasoning.reasoning.missing_skills.map((skill, idx) => (
+                      <span key={idx} style={{ fontSize: '11px', backgroundColor: 'rgba(245,158,11,0.12)', color: 'var(--accent)', border: '1px solid rgba(245,158,11,0.25)', padding: '2px 8px', borderRadius: '10px' }}>
+                        {skill}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ color: 'var(--text-muted)' }}>No major skill gaps identified.</div>
+                )}
+              </div>
+
+              <div>
+                <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--secondary)', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Trajectory Analysis
+                </div>
+                <p style={{ margin: 0, color: 'var(--text-primary)', lineHeight: '1.55' }}>
+                  {aiReasoning.reasoning.trajectory_analysis}
+                </p>
+              </div>
+
+              {aiReasoning.source === 'fallback' && aiReasoning.fallback_reasoning && (
+                <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '8px', color: 'var(--text-secondary)', fontSize: '11px' }}>
+                  <strong>Baseline Summary:</strong> {aiReasoning.fallback_reasoning}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Required Skills Matrix */}
