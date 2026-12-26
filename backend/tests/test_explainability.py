@@ -1,27 +1,16 @@
 import json
-import os
-import sys
 import urllib.error
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO_DIR = os.path.dirname(BACKEND_DIR)
-SAMPLE_PATH = os.path.join(
-    REPO_DIR,
-    "[PUB] India_runs_data_and_ai_challenge",
-    "India_runs_data_and_ai_challenge",
-    "sample_candidates.json",
-)
-
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
-
-import app.main as main_mod
-import scripts.ingest as ingest_mod
-from scoring.explainability import (
+import backend.scoring.explainability as explain_mod
+from backend.app.main import app
+from backend.app.state import app_state
+from backend.core.settings import DatasetMode
+from backend.data.ingestion import ingest_dataset
+from backend.scoring.explainability import (
     DEFAULT_OLLAMA_MODEL,
     SlidingWindowRateLimiter,
     StructuredReasoning,
@@ -29,7 +18,7 @@ from scoring.explainability import (
     clear_reasoning_cache,
     generate_structured_reasoning,
 )
-from scoring.features import extract_candidate_features
+from backend.scoring.features import extract_candidate_features
 
 
 def _sample_candidate():
@@ -232,63 +221,20 @@ def test_rate_limiting_and_top_k_gating():
 
 
 def test_api_generate_reasoning_endpoint_llm_and_fallback(tmp_path, monkeypatch):
-    db_path = str(tmp_path / "explain_test.db")
-    with open(SAMPLE_PATH, "r", encoding="utf-8") as f:
-        samples = json.load(f)
+    db_path = tmp_path / "explain_test.db"
+    ingest_dataset(mode=DatasetMode.SAMPLE, db_path=db_path, compute_embeddings=False)
 
-    conn = ingest_mod.init_db(db_path)
-    cur = conn.cursor()
-    batch = []
-    for cand in samples:
-        hp, hp_reason = ingest_mod.is_honeypot(cand)
-        sc, rsn = (0.0, f"Excluded: Honeypot ({hp_reason})") if hp else ingest_mod.evaluate_candidate(cand)
-        if sc is None:
-            sc = 0.0
-        p = cand.get("profile", {})
-        sig = cand.get("redrob_signals", {})
-        batch.append(
-            (
-                cand["candidate_id"],
-                p.get("anonymized_name"),
-                p.get("headline"),
-                p.get("summary"),
-                p.get("location"),
-                p.get("country"),
-                p.get("years_of_experience", 0.0),
-                p.get("current_title"),
-                p.get("current_company"),
-                1 if hp else 0,
-                hp_reason if hp else None,
-                sc,
-                rsn,
-                sig.get("notice_period_days", 90),
-                1 if sig.get("willing_to_relocate") else 0,
-                sig.get("last_active_date"),
-                sig.get("recruiter_response_rate", 0.0),
-                sig.get("github_activity_score", -1.0),
-                json.dumps(cand),
-            )
-        )
-    cur.executemany(
-        "INSERT OR REPLACE INTO candidates VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", batch
-    )
-    conn.commit()
-    conn.close()
+    app_state.db_path = db_path
+    app_state.cache.clear()
+    app_state.load_cache()
 
-    main_mod.DB_PATH = db_path
-    main_mod.CANDIDATES_CACHE = []
-    main_mod.ensure_feedback_table()
-    main_mod.preprocess_candidates()
-
-    client = TestClient(main_mod.app)
+    client = TestClient(app)
 
     # 404 for unknown candidate
     resp_404 = client.post("/api/generate_reasoning/NON_EXISTENT")
     assert resp_404.status_code == 404
 
     # Mock Ollama success for top-ranked candidate CAND_0000031
-    import scoring.explainability as explain_mod
-
     explain_mod._DEFAULT_RATE_LIMITER.reset()
 
     def mock_ollama(*_args, **_kwargs) -> str:
