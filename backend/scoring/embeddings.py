@@ -32,15 +32,14 @@ def get_embedding_model():
     if _MODEL_INSTANCE is not None:
         return _MODEL_INSTANCE
 
-    os.environ.setdefault("HF_HUB_OFFLINE", "1")
-    os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
     from sentence_transformers import SentenceTransformer
 
     try:
+        # Try local cache first without mutating HF_HUB_OFFLINE / TRANSFORMERS_OFFLINE,
+        # which huggingface_hub and transformers evaluate once at import time.
         _MODEL_INSTANCE = SentenceTransformer(MODEL_NAME, local_files_only=True)
     except Exception:
-        os.environ["HF_HUB_OFFLINE"] = "0"
-        os.environ["TRANSFORMERS_OFFLINE"] = "0"
+        logger.info("Embedding model %s not found locally; downloading from Hugging Face Hub.", MODEL_NAME)
         _MODEL_INSTANCE = SentenceTransformer(MODEL_NAME)
     return _MODEL_INSTANCE
 
