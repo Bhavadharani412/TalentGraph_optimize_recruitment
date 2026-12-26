@@ -27,6 +27,10 @@ from scoring.embeddings import (
     embed_text,
     embed_texts,
 )
+from scoring.explainability import (
+    DEFAULT_TOP_K_LIMIT,
+    generate_structured_reasoning,
+)
 from scoring.features import extract_candidate_features
 from scoring.metrics import (
     CACHE_HITS_TOTAL,
@@ -198,7 +202,14 @@ def root_info():
         "status": "ok",
         "candidates_loaded": len(CANDIDATES_CACHE),
         "docs_url": "/docs",
-        "endpoints": ["/api/stats", "/api/candidates", "/api/feedback", "/api/export", "/metrics"],
+        "endpoints": [
+            "/api/stats",
+            "/api/candidates",
+            "/api/generate_reasoning/{candidate_id}",
+            "/api/feedback",
+            "/api/export",
+            "/metrics",
+        ],
     }
 
 
@@ -403,6 +414,87 @@ def get_candidate_details(candidate_id: str):
         raise HTTPException(status_code=404, detail="Candidate not found")
 
     return json.loads(row[0])
+
+
+@app.api_route("/api/generate_reasoning/{candidate_id}", methods=["GET", "POST"])
+def generate_candidate_reasoning_endpoint(
+    candidate_id: str,
+    jd_query: str | None = None,
+    w_exp: float = 0.25,
+    w_skills: float = 0.45,
+    w_loc: float = 0.15,
+    w_beh: float = 0.15,
+    top_k: int = DEFAULT_TOP_K_LIMIT,
+    force_refresh: bool = False,
+):
+    """On-demand LLM-as-a-Judge structured reasoning for top-K candidates with deterministic fallback."""
+    if not CANDIDATES_CACHE:
+        CACHE_MISSES_TOTAL.labels(endpoint="/api/generate_reasoning").inc()
+        preprocess_candidates()
+    else:
+        CACHE_HITS_TOTAL.labels(endpoint="/api/generate_reasoning").inc()
+
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT raw_json FROM candidates WHERE candidate_id = ?", (candidate_id,))
+        row = cursor.fetchone()
+    finally:
+        conn.close()
+
+    if not row:
+        raise HTTPException(status_code=404, detail="Candidate not found")
+
+    raw_cand = json.loads(row[0])
+    nw_exp, nw_skills, nw_loc, nw_beh = normalize_weights(w_exp, w_skills, w_loc, w_beh)
+
+    query_sims: np.ndarray | None = None
+    if jd_query and jd_query.strip() and FAISS_INDEX.size > 0:
+        q_vec = embed_text(jd_query.strip())
+        query_sims = FAISS_INDEX.score_all(q_vec)
+
+    resolved_top_k = max(1, min(int(top_k), 50))
+    scored_pool: list[tuple[str, float]] = []
+    target_features: dict | None = None
+    target_score: float | None = None
+
+    for idx, cand in enumerate(CANDIDATES_CACHE):
+        sem_score = float(query_sims[idx]) if query_sims is not None else cand.get("semantic_score")
+        if cand["candidate_id"] == candidate_id:
+            target_features = dict(cand)
+            target_features["semantic_score"] = sem_score
+        if cand["is_honeypot"]:
+            continue
+        sc = compute_dynamic_score(
+            cand, nw_exp, nw_skills, nw_loc, nw_beh, semantic_score=sem_score
+        )
+        if sc is None:
+            continue
+        scored_pool.append((cand["candidate_id"], sc))
+        if cand["candidate_id"] == candidate_id:
+            target_score = sc
+
+    if target_features is None:
+        target_features = extract_candidate_features(raw_cand)
+
+    top_ranked = heapq.nsmallest(
+        resolved_top_k,
+        scored_pool,
+        key=lambda x: (-round(x[1], 4), x[0]),
+    )
+    rank_map = {cid: pos for pos, (cid, _) in enumerate(top_ranked, 1)}
+    candidate_rank = rank_map.get(candidate_id, resolved_top_k + 1)
+
+    result = generate_structured_reasoning(
+        raw_cand,
+        target_features,
+        jd_query=jd_query,
+        score=target_score,
+        rank=candidate_rank,
+        top_k=resolved_top_k,
+        force_refresh=force_refresh,
+    )
+    return result.model_dump()
 
 
 @app.get("/api/export")
