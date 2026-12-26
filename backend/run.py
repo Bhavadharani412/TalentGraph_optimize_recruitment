@@ -1,6 +1,11 @@
+"""Development server entrypoint for TalentGraph AI."""
+
 import uvicorn
-import os
+
+
+def main() -> None:
+    uvicorn.run("backend.app.main:app", host="127.0.0.1", port=8000, reload=True)
+
 
 if __name__ == "__main__":
-    # Ensure database table and cache are built on startup
-    uvicorn.run("app.main:app", host="127.0.0.1", port=8000, reload=True)
+    main()

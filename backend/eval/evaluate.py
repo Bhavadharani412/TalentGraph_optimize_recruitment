@@ -1,27 +1,28 @@
 """Offline ranking evaluation script comparing lexical rule-based vs. hybrid 384-d semantic scoring.
 
 Usage:
-    python eval/evaluate.py
+    python -m backend.eval.evaluate
 """
+
+from __future__ import annotations
 
 import json
 import math
-import os
-import sys
+from pathlib import Path
 
-BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO_DIR = os.path.dirname(BACKEND_DIR)
-SAMPLE_PATH = os.path.join(
-    REPO_DIR,
-    "[PUB] India_runs_data_and_ai_challenge",
-    "India_runs_data_and_ai_challenge",
-    "sample_candidates.json",
+from backend.core.settings import get_settings
+from backend.scoring.embeddings import (
+    DEFAULT_JD_QUERY,
+    FaissCandidateIndex,
+    build_candidate_text,
+    embed_text,
+    embed_texts,
 )
-EVAL_SET_PATH = os.path.join(BACKEND_DIR, "eval", "eval_set.json")
+from backend.scoring.features import extract_candidate_features
+from backend.scoring.honeypot import is_honeypot
+from backend.scoring.scoring import compute_dynamic_score, evaluate_candidate
 
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
-
+EVAL_SET_PATH = Path(__file__).resolve().parent / "eval_set.json"
 LABEL_GAIN = {"Strong": 2, "Maybe": 1, "No": 0}
 
 
@@ -39,7 +40,7 @@ def precision_at_k(ranked_ids: list[str], labels: dict[str, str], k: int = 10, m
 def dcg_at_k(relevances: list[int], k: int = 10) -> float:
     total = 0.0
     for idx, rel in enumerate(relevances[:k]):
-        total += (2 ** rel - 1) / math.log2(idx + 2)
+        total += (2**rel - 1) / math.log2(idx + 2)
     return total
 
 
@@ -55,21 +56,13 @@ def ndcg_at_k(ranked_ids: list[str], labels: dict[str, str], k: int = 10) -> flo
 
 
 def evaluate_current_ranker(use_semantic: bool = True) -> dict:
-    with open(EVAL_SET_PATH, "r", encoding="utf-8") as f:
+    sample_path = get_settings().resolved_sample_data_path
+    with EVAL_SET_PATH.open("r", encoding="utf-8") as f:
         eval_data = json.load(f)
     labels = {cid: info["label"] for cid, info in eval_data["candidates"].items()}
 
-    with open(SAMPLE_PATH, "r", encoding="utf-8") as f:
+    with sample_path.open("r", encoding="utf-8") as f:
         candidates = json.load(f)
-
-    from scoring.embeddings import (
-        DEFAULT_JD_QUERY,
-        FaissCandidateIndex,
-        build_candidate_text,
-        embed_text,
-        embed_texts,
-    )
-    from scoring.scoring import evaluate_candidate
 
     sem_scores_by_id: dict[str, float] = {}
     if use_semantic:
@@ -88,21 +81,15 @@ def evaluate_current_ranker(use_semantic: bool = True) -> dict:
         if use_semantic:
             score, reasoning = evaluate_candidate(cand, semantic_score=sem_scores_by_id.get(cid))
         else:
-            # Pure lexical baseline disables semantic fallback
-            cand_copy = dict(cand)
-            score, reasoning = evaluate_candidate(cand_copy, semantic_score=0.0, jd_query=None)
-            # Re-score strictly with rule-based weight when semantic is disabled
-            from scoring.features import extract_candidate_features
-            from scoring.honeypot import is_honeypot
-            from scoring.scoring import compute_dynamic_score
-
             hp, _ = is_honeypot(cand)
             if not hp:
                 feat = extract_candidate_features(cand)
                 feat["has_semantic_ml_equiv"] = False
                 score = compute_dynamic_score(feat, semantic_score=None)
+                reasoning = ""
             else:
                 score = None
+                reasoning = ""
         if score is not None:
             scored.append((cid, score, reasoning))
 
@@ -110,8 +97,8 @@ def evaluate_current_ranker(use_semantic: bool = True) -> dict:
     ranked_ids = [x[0] for x in scored]
 
     return {
-        "scorer": "scoring.scoring",
-        "mode": "hybrid_semantic_60_40" if use_semantic else "lexical_rule_based",
+        "scorer": "backend.scoring.scoring",
+        "mode": "hybrid_semantic" if use_semantic else "lexical_rule_based",
         "evaluated_pool": len(candidates),
         "returned_count": len(ranked_ids),
         "precision_at_10_relevant": round(precision_at_k(ranked_ids, labels, k=10, min_grade=1), 4),
@@ -124,7 +111,11 @@ def evaluate_current_ranker(use_semantic: bool = True) -> dict:
     }
 
 
-if __name__ == "__main__":
+def main() -> None:
     baseline = evaluate_current_ranker(use_semantic=False)
     hybrid = evaluate_current_ranker(use_semantic=True)
     print(json.dumps({"lexical_baseline": baseline, "hybrid_semantic": hybrid}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

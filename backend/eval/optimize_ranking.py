@@ -1,60 +1,51 @@
 """Optuna-based Learning-to-Rank (LTR) weight optimization for hybrid candidate scoring.
 
-Tunes the 4 rule-based factor weights (`w_exp`, `w_skills`, `w_loc`, `w_beh`) and the
-hybrid `semantic_weight` on a stratified validation split of `eval_set.json` to
-maximize NDCG@10, while keeping a held-out test split strictly unseen during tuning.
-
 Usage:
-    python backend/eval/optimize_ranking.py --n-trials 100
-    python backend/eval/optimize_ranking.py --n-trials 100 --update-config
+    python -m backend.eval.optimize_ranking --n-trials 100
+    python -m backend.eval.optimize_ranking --n-trials 100 --update-config
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import random
-import sys
 from pathlib import Path
 from typing import Any
 
 import optuna
 import yaml
 
-BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
-
-from app.config import DEFAULT_SCORING_CONFIG_PATH
-from eval.evaluate import EVAL_SET_PATH, SAMPLE_PATH, ndcg_at_k, precision_at_k
-from scoring.embeddings import (
+from backend.core.settings import get_settings
+from backend.eval.evaluate import EVAL_SET_PATH, ndcg_at_k, precision_at_k
+from backend.scoring.embeddings import (
     DEFAULT_JD_QUERY,
     FaissCandidateIndex,
     build_candidate_text,
     embed_text,
     embed_texts,
 )
-from scoring.features import extract_candidate_features
-from scoring.honeypot import is_honeypot
-from scoring.normalization import normalize_weights
-from scoring.scoring import compute_dynamic_score
+from backend.scoring.features import extract_candidate_features
+from backend.scoring.honeypot import is_honeypot
+from backend.scoring.normalization import normalize_weights
+from backend.scoring.scoring import compute_dynamic_score
 
-DEFAULT_STUDY_DB = os.path.join(BACKEND_DIR, "eval", "optuna_study.db")
+DEFAULT_STUDY_DB = Path(__file__).resolve().parent / "optuna_study.db"
 DEFAULT_STUDY_NAME = "talentgraph-ltr-weights"
 
 
 def load_eval_dataset(
     eval_set_path: str | Path = EVAL_SET_PATH,
-    sample_path: str | Path = SAMPLE_PATH,
+    sample_path: str | Path | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """Load labeled candidate pool and ground-truth relevance labels."""
-    with open(eval_set_path, "r", encoding="utf-8") as f:
+    resolved_sample = Path(sample_path) if sample_path is not None else get_settings().resolved_sample_data_path
+    with Path(eval_set_path).open("r", encoding="utf-8") as f:
         eval_data = json.load(f)
     labels: dict[str, str] = {
         cid: info["label"] for cid, info in eval_data["candidates"].items()
     }
-    with open(sample_path, "r", encoding="utf-8") as f:
+    with resolved_sample.open("r", encoding="utf-8") as f:
         candidates: list[dict[str, Any]] = json.load(f)
     return candidates, labels
 
@@ -65,12 +56,7 @@ def stratified_split(
     val_ratio: float = 0.6,
     seed: int = 42,
 ) -> tuple[list[dict[str, Any]], dict[str, str], list[dict[str, Any]], dict[str, str]]:
-    """Deterministically split candidates into validation and held-out test sets by label.
-
-    For singleton label buckets (e.g. a single 'Strong' candidate), the item is placed
-    in the validation split so the optimizer has a positive anchor, while the held-out
-    test set retains remaining 'Maybe' and 'No' strata for unbiased evaluation.
-    """
+    """Deterministically split candidates into validation and held-out test sets by label."""
     if not 0.0 < val_ratio < 1.0:
         raise ValueError(f"val_ratio must be in (0, 1), got {val_ratio}")
 
@@ -190,10 +176,10 @@ def extract_normalized_params(params: dict[str, Any]) -> dict[str, float]:
 
 def update_scoring_config_yaml(
     best_weights: dict[str, float],
-    config_path: str | Path = DEFAULT_SCORING_CONFIG_PATH,
+    config_path: str | Path | None = None,
 ) -> None:
-    """Persist best-found hybrid and factor weights into scoring_config.yaml."""
-    path = Path(config_path)
+    """Persist best-found hybrid and factor weights into config/scoring.yaml."""
+    path = Path(config_path) if config_path is not None else get_settings().resolved_scoring_config_path
     with path.open("r", encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
 
@@ -220,7 +206,7 @@ def run_optimization(
     study_name: str = DEFAULT_STUDY_NAME,
     use_semantic: bool = True,
     update_config: bool = False,
-    config_path: str | Path = DEFAULT_SCORING_CONFIG_PATH,
+    config_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Run an Optuna study on the validation split and evaluate on the held-out test split."""
     candidates, labels = load_eval_dataset()
@@ -231,7 +217,7 @@ def run_optimization(
     val_records = precompute_candidate_records(val_cands, use_semantic=use_semantic)
     test_records = precompute_candidate_records(test_cands, use_semantic=use_semantic)
 
-    resolved_storage = storage or f"sqlite:///{Path(DEFAULT_STUDY_DB).as_posix()}"
+    resolved_storage = storage or f"sqlite:///{DEFAULT_STUDY_DB.as_posix()}"
     sampler = optuna.samplers.TPESampler(seed=seed)
     study = optuna.create_study(
         study_name=study_name,
@@ -315,7 +301,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42, help="Random seed for split and TPE sampler.")
     parser.add_argument("--storage", type=str, default=None, help="Optuna storage URL (defaults to local SQLite).")
     parser.add_argument("--study-name", type=str, default=DEFAULT_STUDY_NAME, help="Optuna study name.")
-    parser.add_argument("--update-config", action="store_true", help="Write best weights to scoring_config.yaml.")
+    parser.add_argument("--update-config", action="store_true", help="Write best weights to config/scoring.yaml.")
     args = parser.parse_args()
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
