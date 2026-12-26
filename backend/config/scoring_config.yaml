@@ -3,17 +3,17 @@
 # can be tuned here without modifying Python source code.
 
 hybrid:
-  semantic_weight: 0.60
-  rule_weight: 0.40
+  semantic_weight: 0.156
+  rule_weight: 0.844
   semantic_qualification_threshold: 0.35
   calibration_base: 0.40
   calibration_scale: 0.90
 
 factor_weights:
-  experience: 0.25
-  skills: 0.45
-  location: 0.15
-  behavioral: 0.15
+  experience: 0.149
+  skills: 0.35
+  location: 0.2737
+  behavioral: 0.2272
 
 bonuses:
   max_bonus: 0.15
