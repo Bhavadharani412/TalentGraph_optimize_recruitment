@@ -1,7 +1,39 @@
-*.db
-*.jsonl
+# Python
 __pycache__/
-*.pyc
-.DS_Store
-__MACOSX/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+dist/
+build/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Databases & datasets (never commit large datasets or local SQLite DBs)
+*.db
+*.sqlite
+*.sqlite3
+*.jsonl
+data/raw/
+data/processed/
+backend/database/
+
+# Generated submission artifacts (keep sample_submission.csv and templates)
+submission/*.csv
+!submission/sample_submission.csv
+submission/submission_metadata.yaml
+
+# Frontend
 node_modules/
+frontend/dist/
+frontend/.vite/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+__MACOSX/
