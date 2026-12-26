@@ -5,6 +5,8 @@ import re
 from datetime import datetime
 from typing import Any
 
+from app.config import ScoringConfig, get_scoring_config
+
 logger = logging.getLogger(__name__)
 
 REF_DATE = datetime(2026, 6, 28)
@@ -124,8 +126,11 @@ def extract_candidate_features(
     honeypot_reason: str | None = None,
     base_score: float = 0.0,
     base_reasoning: str = "",
+    config: ScoringConfig | None = None,
 ) -> dict[str, Any]:
     """Extract normalized scoring features from a raw candidate JSON record."""
+    cfg = config or get_scoring_config()
+    penalties = cfg.penalties
     profile = cand.get("profile", {})
     skills = cand.get("skills", [])
     history = cand.get("career_history", [])
@@ -180,11 +185,15 @@ def extract_candidate_features(
         company_durations.append(dur)
 
     avg_duration = sum(company_durations) / len(company_durations) if company_durations else 0.0
-    title_chaser_penalty = 0.7 if (len(company_durations) >= 3 and avg_duration < 18) else 1.0
+    title_chaser_penalty = (
+        penalties.title_chaser_multiplier
+        if (len(company_durations) >= penalties.title_chaser_min_jobs and avg_duration < penalties.title_chaser_max_avg_months)
+        else 1.0
+    )
 
     has_cv_speech = bool(skill_names & CV_SPEECH_SKILLS)
     has_nlp_ir = bool(skill_names & NLP_IR_SKILLS) or has_embeddings or has_vector_db
-    cv_speech_penalty = 0.5 if (has_cv_speech and not has_nlp_ir) else 1.0
+    cv_speech_penalty = penalties.cv_speech_multiplier if (has_cv_speech and not has_nlp_ir) else 1.0
 
     has_langchain_rag = bool(skill_names & {"langchain", "rag"})
     has_pre_llm_ml = bool(skill_names & PRE_LLM_ML_SKILLS) or (
@@ -192,13 +201,13 @@ def extract_candidate_features(
         and any(k in full_text_lower for k in ("scikit-learn", "xgboost", "pytorch", "tensorflow"))
         and bool(_PRE_LLM_TEXT_PATTERN.search(full_text_lower))
     )
-    langchain_penalty = 0.5 if (has_langchain_rag and not has_pre_llm_ml) else 1.0
+    langchain_penalty = penalties.langchain_multiplier if (has_langchain_rag and not has_pre_llm_ml) else 1.0
 
     current_title = (profile.get("current_title") or "").lower()
     is_pure_research = any(
         kw in current_title for kw in ("researcher", "scientist", "academic", "postdoc")
     ) and not any(kw in current_title for kw in ("engineer", "developer", "lead", "manager"))
-    research_penalty = 0.5 if is_pure_research else 1.0
+    research_penalty = penalties.research_multiplier if is_pure_research else 1.0
 
     last_active = parse_date(signals.get("last_active_date"))
     days_since_active = (REF_DATE - last_active).days if last_active else None
