@@ -15,6 +15,16 @@ from .embeddings import (
     semantic_similarity_texts,
     serialize_embedding,
 )
+from .explainability import (
+    DEFAULT_OLLAMA_MODEL,
+    DEFAULT_TOP_K_LIMIT,
+    ReasoningResult,
+    SlidingWindowRateLimiter,
+    StructuredReasoning,
+    build_fallback_structured_reasoning,
+    clear_reasoning_cache,
+    generate_structured_reasoning,
+)
 from .features import SERVICES_COMPANIES, extract_candidate_features, parse_date
 from .honeypot import FOUNDATION_YEARS, is_honeypot
 from .metrics import (
@@ -42,6 +52,8 @@ __all__ = [
     "CACHE_SIZE_GAUGE",
     "CANDIDATES_SCORED_TOTAL",
     "DEFAULT_JD_QUERY",
+    "DEFAULT_OLLAMA_MODEL",
+    "DEFAULT_TOP_K_LIMIT",
     "EMBEDDING_DIM",
     "FOUNDATION_YEARS",
     "FaissCandidateIndex",
@@ -51,9 +63,14 @@ __all__ = [
     "MAX_BONUS",
     "MODEL_NAME",
     "RULE_WEIGHT",
+    "ReasoningResult",
     "SEMANTIC_WEIGHT",
     "SERVICES_COMPANIES",
+    "SlidingWindowRateLimiter",
+    "StructuredReasoning",
     "build_candidate_text",
+    "build_fallback_structured_reasoning",
+    "clear_reasoning_cache",
     "combine_and_normalize_score",
     "compute_dynamic_score",
     "cosine_similarity",
@@ -64,6 +81,7 @@ __all__ = [
     "evaluate_candidate",
     "extract_candidate_features",
     "generate_reasoning",
+    "generate_structured_reasoning",
     "get_embedding_model",
     "is_honeypot",
     "normalize_weights",
