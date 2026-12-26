@@ -1,0 +1,34 @@
+# Honeypot and career-history integrity detection thresholds and startup foundation years.
+
+zero_duration_expert_limit: 3
+skill_duration_buffer_months: 24
+job_duration_mismatch_months: 12
+yoe_discrepancy_years: 3.0
+
+foundation_years:
+  sarvam ai: 2023
+  krutrim: 2023
+  rephrase.ai: 2019
+  cred: 2018
+  glance: 2019
+  observe.ai: 2017
+  aganitha: 2017
+  saarthi.ai: 2017
+  niramai: 2016
+  wysa: 2015
+  swiggy: 2014
+  razorpay: 2014
+  unacademy: 2015
+  pharmeasy: 2015
+  upgrad: 2015
+  phonepe: 2015
+  meesho: 2015
+  nykaa: 2012
+  "byju's": 2011
+  ola: 2010
+  paytm: 2010
+  freshworks: 2010
+  zomato: 2008
+  dream11: 2008
+  policybazaar: 2008
+  inmobi: 2007

@@ -1,0 +1,106 @@
+# Scoring configuration for TalentGraph hybrid candidate evaluation.
+# All weights, thresholds, boundaries, location multipliers, reference date,
+# and penalties are controlled here without modifying Python source code.
+
+ref_date: "2026-06-28"
+
+hybrid:
+  semantic_weight: 0.156
+  rule_weight: 0.844
+  semantic_qualification_threshold: 0.35
+  calibration_base: 0.40
+  calibration_scale: 0.90
+
+factor_weights:
+  experience: 0.149
+  skills: 0.35
+  location: 0.2737
+  behavioral: 0.2272
+
+bonuses:
+  max_bonus: 0.15
+  open_to_work: 0.05
+  github_activity_threshold: 40.0
+  github_activity: 0.05
+  saved_by_recruiters_threshold: 2
+  saved_by_recruiters: 0.05
+
+yoe:
+  ideal_min: 6.0
+  ideal_max: 8.5
+  ideal_score: 1.0
+  near_min: 5.0
+  near_max: 9.5
+  near_score: 0.8
+  acceptable_min: 4.0
+  acceptable_max: 11.0
+  acceptable_score: 0.5
+  fallback_score: 0.1
+
+location:
+  preferred_cities:
+    - pune
+    - noida
+    - delhi
+    - ncr
+    - hyderabad
+    - mumbai
+    - gurgaon
+    - ghaziabad
+    - faridabad
+  tier1_extra_cities:
+    - bangalore
+    - chennai
+    - kolkata
+  preferred_score: 1.0
+  tier1_relocate_score: 0.9
+  tier1_no_relocate_score: 0.7
+  india_relocate_score: 0.7
+  india_no_relocate_score: 0.4
+  international_relocate_score: 0.2
+  international_no_relocate_score: 0.05
+  min_location_score: 0.1
+
+skills:
+  embeddings_score: 0.25
+  semantic_core_fallback_score: 0.20
+  vector_db_score: 0.25
+  python_score: 0.15
+  eval_score: 0.20
+  nice_to_have_per_match: 0.05
+  nice_to_have_max: 0.15
+
+behavioral:
+  notice_period_tiers:
+    - max_days: 30
+      multiplier: 1.0
+    - max_days: 45
+      multiplier: 0.9
+    - max_days: 60
+      multiplier: 0.8
+    - max_days: 90
+      multiplier: 0.6
+  notice_period_fallback_multiplier: 0.4
+  days_since_active_missing_multiplier: 0.5
+  days_since_active_tiers:
+    - max_days: 30
+      multiplier: 1.0
+    - max_days: 90
+      multiplier: 0.8
+    - max_days: 180
+      multiplier: 0.6
+  days_since_active_fallback_multiplier: 0.2
+  recruiter_response_tiers:
+    - min_rate: 0.6
+      multiplier: 1.0
+    - min_rate: 0.3
+      multiplier: 0.8
+  recruiter_response_fallback_multiplier: 0.5
+
+penalties:
+  title_chaser_min_jobs: 3
+  title_chaser_max_avg_months: 18.0
+  title_chaser_multiplier: 0.7
+  cv_speech_multiplier: 0.5
+  langchain_multiplier: 0.5
+  research_multiplier: 0.5
