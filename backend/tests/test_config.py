@@ -1,16 +1,15 @@
-import os
-import sys
-
 import pytest
 import yaml
 from pydantic import ValidationError
 
-BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
-
-from app.config import ScoringConfig, load_scoring_config, reload_scoring_config
-from scoring.scoring import evaluate_candidate
+from backend.core.config_loader import (
+    ScoringConfig,
+    load_honeypot_config,
+    load_jd_config,
+    load_scoring_config,
+    reload_scoring_config,
+)
+from backend.scoring.scoring import evaluate_candidate
 
 
 def _sample_candidate(**overrides):

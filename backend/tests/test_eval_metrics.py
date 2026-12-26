@@ -1,11 +1,4 @@
-import os
-import sys
-
-BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
-
-from eval.evaluate import evaluate_current_ranker, ndcg_at_k, precision_at_k
+from backend.eval.evaluate import evaluate_current_ranker, ndcg_at_k, precision_at_k
 
 
 def test_precision_and_ndcg_helpers():
@@ -18,7 +11,7 @@ def test_precision_and_ndcg_helpers():
 
 def test_evaluate_current_ranker_runs():
     res = evaluate_current_ranker()
-    assert res["scorer"] == "scoring.scoring"
+    assert res["scorer"] == "backend.scoring.scoring"
     assert res["evaluated_pool"] == 50
     assert 0.0 <= res["precision_at_10_relevant"] <= 1.0
     assert 0.0 <= res["ndcg_at_10"] <= 1.0

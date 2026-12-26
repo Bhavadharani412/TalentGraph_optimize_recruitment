@@ -1,12 +1,6 @@
-import os
 import sqlite3
-import sys
 
-BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
-
-from eval.optimize_ranking import (
+from backend.eval.optimize_ranking import (
     extract_normalized_params,
     load_eval_dataset,
     run_optimization,

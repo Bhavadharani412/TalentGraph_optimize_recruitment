@@ -1,53 +1,19 @@
 """Honeypot and inconsistent career-history detection with word-boundary matching."""
 
+from __future__ import annotations
+
 import logging
 import re
 from datetime import datetime
 from typing import Any
 
+from backend.core.config_loader import HoneypotConfig, get_honeypot_config
+
 from .metrics import HONEYPOT_FLAGS_TOTAL
 
 logger = logging.getLogger(__name__)
 
-FOUNDATION_YEARS: dict[str, int] = {
-    "sarvam ai": 2023,
-    "krutrim": 2023,
-    "rephrase.ai": 2019,
-    "cred": 2018,
-    "glance": 2019,
-    "observe.ai": 2017,
-    "aganitha": 2017,
-    "saarthi.ai": 2017,
-    "niramai": 2016,
-    "wysa": 2015,
-    "swiggy": 2014,
-    "razorpay": 2014,
-    "unacademy": 2015,
-    "pharmeasy": 2015,
-    "upgrad": 2015,
-    "phonepe": 2015,
-    "meesho": 2015,
-    "nykaa": 2012,
-    "byju's": 2011,
-    "ola": 2010,
-    "paytm": 2010,
-    "freshworks": 2010,
-    "zomato": 2008,
-    "dream11": 2008,
-    "policybazaar": 2008,
-    "inmobi": 2007,
-}
-
-# Precompiled word-boundary patterns prevent substring false positives such as
-# "ola" matching "Motorola Solutions" or "cred" matching "Credit Suisse"/"accredited".
-_FOUNDATION_PATTERNS: list[tuple[str, int, re.Pattern[str]]] = [
-    (
-        comp_key,
-        f_year,
-        re.compile(rf"(?<!\w){re.escape(comp_key)}(?!\w)", re.IGNORECASE),
-    )
-    for comp_key, f_year in FOUNDATION_YEARS.items()
-]
+FOUNDATION_YEARS: dict[str, int] = dict(get_honeypot_config().foundation_years)
 
 _DEVOPS_INFRA_PATTERN = re.compile(
     r"(?<!\w)(?:terraform|kubernetes|aws|ci/cd|docker|infrastructure|ansible)(?!\w)",
@@ -58,22 +24,49 @@ _DEVOPS_PATTERN = re.compile(r"(?<!\w)devops(?!\w)", re.IGNORECASE)
 _MOBILE_PATTERN = re.compile(r"(?<!\w)mobile(?!\w)", re.IGNORECASE)
 _QA_PATTERN = re.compile(r"(?<!\w)qa(?!\w)", re.IGNORECASE)
 
+_PATTERN_CACHE: dict[tuple[tuple[str, int], ...], list[tuple[str, int, re.Pattern[str]]]] = {}
 
-def match_company_foundation(company_name: str) -> tuple[str, int] | None:
+
+def _get_foundation_patterns(foundation_years: dict[str, int]) -> list[tuple[str, int, re.Pattern[str]]]:
+    key = tuple(sorted(foundation_years.items()))
+    cached = _PATTERN_CACHE.get(key)
+    if cached is not None:
+        return cached
+    compiled = [
+        (
+            comp_key,
+            f_year,
+            re.compile(rf"(?<!\w){re.escape(comp_key)}(?!\w)", re.IGNORECASE),
+        )
+        for comp_key, f_year in foundation_years.items()
+    ]
+    _PATTERN_CACHE[key] = compiled
+    return compiled
+
+
+def match_company_foundation(
+    company_name: str,
+    foundation_years: dict[str, int] | None = None,
+) -> tuple[str, int] | None:
     """Return (company_key, foundation_year) if `company_name` matches a known startup."""
     if not company_name:
         return None
+    table = foundation_years if foundation_years is not None else get_honeypot_config().foundation_years
     comp_lower = company_name.strip().lower()
-    if comp_lower in FOUNDATION_YEARS:
-        return comp_lower, FOUNDATION_YEARS[comp_lower]
-    for comp_key, f_year, pattern in _FOUNDATION_PATTERNS:
+    if comp_lower in table:
+        return comp_lower, table[comp_lower]
+    for comp_key, f_year, pattern in _get_foundation_patterns(table):
         if comp_key in comp_lower and pattern.search(comp_lower):
             return comp_key, f_year
     return None
 
 
-def _detect_honeypot(cand: dict[str, Any]) -> tuple[bool, str]:
+def _detect_honeypot(
+    cand: dict[str, Any],
+    config: HoneypotConfig | None = None,
+) -> tuple[bool, str]:
     """Internal helper to detect inconsistent or fabricated candidate profiles."""
+    cfg = config or get_honeypot_config()
     profile = cand.get("profile", {})
     skills = cand.get("skills", [])
     history = cand.get("career_history", [])
@@ -85,13 +78,13 @@ def _detect_honeypot(cand: dict[str, Any]) -> tuple[bool, str]:
         for s in skills
         if s.get("duration_months", 0) == 0 and s.get("proficiency") in ("expert", "advanced")
     )
-    if zero_dur_expert >= 3:
+    if zero_dur_expert >= cfg.zero_duration_expert_limit:
         return True, f"Zero duration expert/advanced skills: {zero_dur_expert}"
 
     # 2. Skill duration exceeds total experience
     for s in skills:
         dur = s.get("duration_months", 0) or 0
-        if dur > (yoe * 12 + 24) and yoe > 0:
+        if dur > (yoe * 12 + cfg.skill_duration_buffer_months) and yoe > 0:
             return True, f"Skill duration {dur} months exceeds YOE {yoe} years"
 
     # 3. Discrepancy in job dates vs duration
@@ -104,7 +97,7 @@ def _detect_honeypot(cand: dict[str, Any]) -> tuple[bool, str]:
                 e_dt = datetime.strptime(end, "%Y-%m-%d")
                 calc_months = (e_dt.year - s_dt.year) * 12 + (e_dt.month - s_dt.month)
                 dur = j.get("duration_months", 0) or 0
-                if abs(dur - calc_months) > 12:
+                if abs(dur - calc_months) > cfg.job_duration_mismatch_months:
                     return (
                         True,
                         f"Job duration mismatch: {start} to {end} is {calc_months}m, but duration is {dur}",
@@ -115,7 +108,7 @@ def _detect_honeypot(cand: dict[str, Any]) -> tuple[bool, str]:
     # 4. Total YOE discrepancy
     total_history_months = sum((j.get("duration_months", 0) or 0) for j in history)
     total_history_years = total_history_months / 12.0
-    if abs(yoe - total_history_years) > 3.0:
+    if abs(yoe - total_history_years) > cfg.yoe_discrepancy_years:
         return True, f"YOE discrepancy: profile YOE {yoe} vs career history {total_history_years:.2f}"
 
     # 5. Career history title/description mismatches (word-boundary matched)
@@ -148,7 +141,7 @@ def _detect_honeypot(cand: dict[str, Any]) -> tuple[bool, str]:
         start_date = j.get("start_date")
         if not start_date or not company:
             continue
-        match = match_company_foundation(company)
+        match = match_company_foundation(company, foundation_years=cfg.foundation_years)
         if not match:
             continue
         _, f_year = match
@@ -163,9 +156,12 @@ def _detect_honeypot(cand: dict[str, Any]) -> tuple[bool, str]:
     return False, ""
 
 
-def is_honeypot(cand: dict[str, Any]) -> tuple[bool, str]:
+def is_honeypot(
+    cand: dict[str, Any],
+    config: HoneypotConfig | None = None,
+) -> tuple[bool, str]:
     """Detect inconsistent or fabricated candidate profiles and increment Prometheus counter."""
-    flagged, reason = _detect_honeypot(cand)
+    flagged, reason = _detect_honeypot(cand, config=config)
     if flagged:
         HONEYPOT_FLAGS_TOTAL.labels(source="detector").inc()
     return flagged, reason

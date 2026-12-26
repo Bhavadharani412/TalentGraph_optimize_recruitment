@@ -8,49 +8,18 @@ from typing import Any
 import faiss
 import numpy as np
 
+from backend.core.config_loader import get_jd_config
+
 logger = logging.getLogger(__name__)
 
-EMBEDDING_DIM = 384
-MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+_jd_cfg = get_jd_config()
+EMBEDDING_DIM = _jd_cfg.embedding_dim
+MODEL_NAME = _jd_cfg.embedding_model
+DEFAULT_JD_QUERY = _jd_cfg.default_jd_query
 
-DEFAULT_JD_QUERY = (
-    "Senior AI Engineer building production dense embeddings retrieval, vector databases, "
-    "hybrid search, recommendation systems, information retrieval, ranking evaluation frameworks "
-    "with NDCG, MRR, MAP and A/B testing, deep learning frameworks PyTorch and TensorFlow, "
-    "and LLM fine-tuning in Python."
-)
-
-# Domain concept expansion bridges short lexical tokens (e.g. "React, Vue" -> "Frontend")
-# before encoding with all-MiniLM-L6-v2 so short skill lists map to their semantic domain.
 _DOMAIN_EXPANSIONS: list[tuple[re.Pattern[str], str]] = [
-    (
-        re.compile(r"(?<!\w)(?:react|vue|vue\.js|angular|next\.js|tailwind|css|html|redux|webpack|frontend)(?!\w)", re.IGNORECASE),
-        "frontend web UI development user interface engineering",
-    ),
-    (
-        re.compile(r"(?<!\w)(?:pytorch|tensorflow|keras|deep learning|neural network|cnn|gans)(?!\w)", re.IGNORECASE),
-        "deep learning frameworks neural networks machine learning models",
-    ),
-    (
-        re.compile(r"(?<!\w)(?:faiss|pinecone|weaviate|milvus|qdrant|pgvector|opensearch|elasticsearch|vector database|vector search)(?!\w)", re.IGNORECASE),
-        "vector database dense retrieval similarity search indexing",
-    ),
-    (
-        re.compile(r"(?<!\w)(?:sentence transformers|embeddings|semantic search|information retrieval|recommendation systems|bm25|haystack|rag)(?!\w)", re.IGNORECASE),
-        "dense embeddings semantic search information retrieval recommendation ranking systems",
-    ),
-    (
-        re.compile(r"(?<!\w)(?:lora|qlora|peft|fine-tuning llms|hugging face transformers|llm)(?!\w)", re.IGNORECASE),
-        "large language model fine-tuning transformer adaptation",
-    ),
-    (
-        re.compile(r"(?<!\w)(?:ndcg|mrr|map|a/b test|ab test|offline evaluation|evaluation framework)(?!\w)", re.IGNORECASE),
-        "ranking evaluation metrics offline benchmark A/B testing",
-    ),
-    (
-        re.compile(r"(?<!\w)(?:kubeflow|mlops|bentoml|mlflow|weights & biases)(?!\w)", re.IGNORECASE),
-        "MLOps machine learning model deployment production serving",
-    ),
+    (re.compile(rule.pattern, re.IGNORECASE), rule.description)
+    for rule in _jd_cfg.domain_expansions
 ]
 
 _MODEL_INSTANCE = None

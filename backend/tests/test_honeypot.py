@@ -1,11 +1,4 @@
-import os
-import sys
-
-BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
-
-from scoring.honeypot import is_honeypot
+from backend.scoring.honeypot import is_honeypot
 
 
 def _make_cand(company: str, start_date: str, end_date: str = "2024-01-01", dur_months: int = 24, yoe: float = 2.0):

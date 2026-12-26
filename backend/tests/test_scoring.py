@@ -1,12 +1,5 @@
-import os
-import sys
-
-BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
-
-from scoring.features import extract_candidate_features
-from scoring.scoring import compute_dynamic_score, evaluate_candidate
+from backend.scoring.features import extract_candidate_features
+from backend.scoring.scoring import compute_dynamic_score, evaluate_candidate
 
 
 def _base_candidate(**overrides):

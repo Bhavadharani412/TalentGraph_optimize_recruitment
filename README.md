@@ -63,33 +63,36 @@ Ingestion, the API and the evaluation tools share one scoring implementation in 
 
 | Layer | Technology |
 | --- | --- |
-| API | Python 3.12, FastAPI, Uvicorn, Pydantic |
+| API | Python 3.10+, FastAPI, Uvicorn, Pydantic, Pydantic Settings |
 | Semantic retrieval | `sentence-transformers` (`all-MiniLM-L6-v2`, 384-d), `faiss-cpu` (`IndexFlatIP`), NumPy |
-| Storage | SQLite (candidates, embedding BLOBs, feedback) |
-| Configuration and tuning | PyYAML, Pydantic, Optuna (SQLite study storage) |
+| Storage | SQLite (`candidates`, `candidate_embeddings`, `feedback`, `dataset_meta`) |
+| Configuration and tuning | Root `config/*.yaml` (`scoring`, `jd`, `honeypot`, `logging`), PyYAML, Optuna |
+| Explainability (optional) | Local Ollama (`qwen2.5:7b`) via `/api/generate_reasoning/{candidate_id}` |
 | Observability | `prometheus-client`, `prometheus-fastapi-instrumentator` |
 | Frontend | React 19, Vite 6, Oxlint |
-| Testing | pytest |
+| Testing & CI | pytest, GitHub Actions, Docker Compose |
 
 ## Getting Started
 
+API startup never triggers automatic ingestion. Ingest either the `SAMPLE` fixture or your local `FULL` dataset explicitly first (see [docs/runbook.md](docs/runbook.md)):
+
 ```bash
-# 1. Backend dependencies (test tooling is installed separately)
+# 1. Install editable package and dev dependencies
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install -r backend/requirements.txt
-pip install pytest httpx psutil
+pip install -e ".[dev]"
 
-# 2. Start the API (auto-seeds SQLite from sample_candidates.json on first run)
-cd backend
-python run.py                                          # http://127.0.0.1:8000, docs at /docs
+# 2. Explicitly ingest the 50-candidate sample fixture (or --mode FULL with data/raw/candidates.jsonl)
+python -m backend.scripts.ingest --mode SAMPLE
 
-# 3. Start the dashboard (new terminal)
-cd frontend
-npm install
-npm run dev                                            # http://localhost:5173
+# 3. Start the API
+python -m backend.run                                  # http://127.0.0.1:8000, docs at /docs
+
+# 4. Start the dashboard (new terminal)
+npm --prefix frontend install
+npm --prefix frontend run dev                          # http://localhost:5173
 ```
 
-The first run downloads the embedding model if it is not cached. Full setup, environment variables and the contribution workflow are in [docs/development.md](docs/development.md).
+The first run downloads the embedding model if it is not cached. Full setup, environment variables, and the contribution workflow are in [docs/development.md](docs/development.md) and [docs/runbook.md](docs/runbook.md).
 
 ## Usage
 
@@ -129,6 +132,7 @@ Methodology, caveats and full tables: [docs/system_documentation.md](docs/system
 
 | Document | Contents |
 | --- | --- |
+| [docs/runbook.md](docs/runbook.md) | Local operations guide for `SAMPLE` vs. `FULL` dataset ingestion, configuration, and Docker |
 | [docs/architecture.md](docs/architecture.md) | System components, data flow, storage model, design decisions and trade-offs, architectural principles |
 | [docs/system_documentation.md](docs/system_documentation.md) | Scoring formulas, semantic retrieval, configuration, honeypot rules, Optuna optimization, evaluation, REST API, observability, benchmarks |
 | [docs/development.md](docs/development.md) | Environment setup, running, testing, evaluation scripts, contribution workflow |

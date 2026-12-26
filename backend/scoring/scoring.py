@@ -2,11 +2,12 @@
 
 from typing import Any
 
-from app.config import (
+from backend.core.config_loader import (
     BehavioralConfig,
     LocationConfig,
     ScoringConfig,
     YoeConfig,
+    get_jd_config,
     get_scoring_config,
 )
 
@@ -23,16 +24,7 @@ SEMANTIC_WEIGHT = _cfg.hybrid.semantic_weight
 RULE_WEIGHT = _cfg.hybrid.rule_weight
 SEMANTIC_QUALIFICATION_THRESHOLD = _cfg.hybrid.semantic_qualification_threshold
 
-_ENGINEERING_TITLE_KEYWORDS = (
-    "engineer",
-    "developer",
-    "scientist",
-    "researcher",
-    "ml",
-    "ai",
-    "data",
-    "architect",
-)
+_ENGINEERING_TITLE_KEYWORDS = get_jd_config().engineering_title_keywords
 
 
 def _compute_yoe_score(yoe: float, yoe_cfg: YoeConfig | None = None) -> float:

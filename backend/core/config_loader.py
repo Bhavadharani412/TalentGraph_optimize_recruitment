@@ -1,21 +1,19 @@
+"""Pydantic-validated YAML configuration loaders for scoring, JD, and honeypot configs."""
+
+from __future__ import annotations
+
 import logging
-import os
+from datetime import datetime
 from pathlib import Path
+from typing import TypeVar
 
 import yaml
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from .settings import get_settings
 
 logger = logging.getLogger(__name__)
-
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-# Path to candidates database (check challenge folder first, then local fallback)
-CHALLENGE_DB_PATH = "d:/india-runs/[PUB] India_runs_data_and_ai_challenge/India_runs_data_and_ai_challenge/candidates.db"
-LOCAL_DB_PATH = os.path.join(BASE_DIR, "database", "candidates.db")
-
-DB_PATH = CHALLENGE_DB_PATH if os.path.exists(CHALLENGE_DB_PATH) else LOCAL_DB_PATH
-REF_DATE_STR = "2026-06-28"
-DEFAULT_SCORING_CONFIG_PATH = os.path.join(BASE_DIR, "config", "scoring_config.yaml")
+T = TypeVar("T", bound=BaseModel)
 
 
 class HybridConfig(BaseModel):
@@ -186,6 +184,7 @@ class PenaltiesConfig(BaseModel):
 class ScoringConfig(BaseModel):
     """Root validated configuration for TalentGraph candidate scoring."""
 
+    ref_date: str = Field(default="2026-06-28")
     hybrid: HybridConfig = Field(default_factory=HybridConfig)
     factor_weights: FactorWeightsConfig = Field(default_factory=FactorWeightsConfig)
     bonuses: BonusesConfig = Field(default_factory=BonusesConfig)
@@ -195,33 +194,220 @@ class ScoringConfig(BaseModel):
     behavioral: BehavioralConfig = Field(default_factory=BehavioralConfig)
     penalties: PenaltiesConfig = Field(default_factory=PenaltiesConfig)
 
+    @field_validator("ref_date")
+    @classmethod
+    def _validate_ref_date(cls, value: str) -> str:
+        datetime.strptime(value, "%Y-%m-%d")
+        return value
 
-def load_scoring_config(config_path: str | Path | None = None) -> ScoringConfig:
-    """Load and validate scoring configuration from YAML, falling back to defaults if default path is absent."""
-    resolved_path = Path(config_path or os.getenv("SCORING_CONFIG_PATH") or DEFAULT_SCORING_CONFIG_PATH)
+    @property
+    def ref_datetime(self) -> datetime:
+        return datetime.strptime(self.ref_date, "%Y-%m-%d")
 
+
+class DomainExpansionRule(BaseModel):
+    pattern: str
+    description: str
+
+
+class SkillsTaxonomyConfig(BaseModel):
+    embeddings: tuple[str, ...] = (
+        "sentence transformers",
+        "embeddings",
+        "semantic search",
+        "vector search",
+        "vector representations",
+    )
+    vector_db: tuple[str, ...] = (
+        "pinecone",
+        "faiss",
+        "weaviate",
+        "milvus",
+        "qdrant",
+        "pgvector",
+        "elasticsearch",
+        "opensearch",
+    )
+    eval_keywords: tuple[str, ...] = (
+        "ndcg",
+        "mrr",
+        "map",
+        "a/b test",
+        "ab test",
+        "offline evaluation",
+        "evaluation framework",
+    )
+    nice_to_haves: tuple[str, ...] = (
+        "lora",
+        "qlora",
+        "peft",
+        "xgboost",
+        "learning-to-rank",
+        "distributed systems",
+        "inference optimization",
+    )
+    semantic_ml_equiv: tuple[str, ...] = (
+        "recommendation systems",
+        "haystack",
+        "rag",
+        "information retrieval",
+        "fine-tuning llms",
+        "hugging face transformers",
+    )
+    cv_speech: tuple[str, ...] = (
+        "computer vision",
+        "image classification",
+        "yolo",
+        "speech recognition",
+        "tts",
+        "diffusion models",
+    )
+    nlp_ir: tuple[str, ...] = ("nlp", "information retrieval", "semantic search", "rag")
+    pre_llm_ml: tuple[str, ...] = (
+        "machine learning",
+        "deep learning",
+        "nlp",
+        "sentence transformers",
+        "tensorflow",
+        "pytorch",
+        "scikit-learn",
+    )
+
+
+class JDConfig(BaseModel):
+    """Job description, embedding model, skill taxonomy, and domain expansions."""
+
+    role_title: str = "Senior AI Engineer"
+    organization: str = "Redrob AI"
+    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    embedding_dim: int = Field(default=384, ge=1)
+    default_jd_query: str = (
+        "Senior AI Engineer building production dense embeddings retrieval, vector databases, "
+        "hybrid search, recommendation systems, information retrieval, ranking evaluation frameworks "
+        "with NDCG, MRR, MAP and A/B testing, deep learning frameworks PyTorch and TensorFlow, "
+        "and LLM fine-tuning in Python."
+    )
+    engineering_title_keywords: tuple[str, ...] = (
+        "engineer",
+        "developer",
+        "scientist",
+        "researcher",
+        "ml",
+        "ai",
+        "data",
+        "architect",
+    )
+    services_companies: tuple[str, ...] = (
+        "infosys",
+        "wipro",
+        "tcs",
+        "tata consultancy services",
+        "capgemini",
+        "hcl",
+        "mindtree",
+        "accenture",
+        "cognizant",
+        "tech mahindra",
+        "mphasis",
+        "genpact",
+        "genpact ai",
+    )
+    skills_taxonomy: SkillsTaxonomyConfig = Field(default_factory=SkillsTaxonomyConfig)
+    domain_expansions: list[DomainExpansionRule] = Field(default_factory=list)
+
+
+class HoneypotConfig(BaseModel):
+    """Thresholds and startup foundation-year table for honeypot detection."""
+
+    zero_duration_expert_limit: int = Field(default=3, ge=1)
+    skill_duration_buffer_months: int = Field(default=24, ge=0)
+    job_duration_mismatch_months: int = Field(default=12, ge=0)
+    yoe_discrepancy_years: float = Field(default=3.0, ge=0.0)
+    foundation_years: dict[str, int] = Field(
+        default_factory=lambda: {
+            "sarvam ai": 2023,
+            "krutrim": 2023,
+            "rephrase.ai": 2019,
+            "cred": 2018,
+            "glance": 2019,
+            "observe.ai": 2017,
+            "aganitha": 2017,
+            "saarthi.ai": 2017,
+            "niramai": 2016,
+            "wysa": 2015,
+            "swiggy": 2014,
+            "razorpay": 2014,
+            "unacademy": 2015,
+            "pharmeasy": 2015,
+            "upgrad": 2015,
+            "phonepe": 2015,
+            "meesho": 2015,
+            "nykaa": 2012,
+            "byju's": 2011,
+            "ola": 2010,
+            "paytm": 2010,
+            "freshworks": 2010,
+            "zomato": 2008,
+            "dream11": 2008,
+            "policybazaar": 2008,
+            "inmobi": 2007,
+        }
+    )
+
+
+def _load_yaml_model(
+    model_cls: type[T],
+    default_path: Path,
+    config_path: str | Path | None = None,
+) -> T:
+    resolved_path = Path(config_path) if config_path is not None else default_path
     if not resolved_path.exists():
         if config_path is not None:
-            raise FileNotFoundError(f"Scoring config file not found: {resolved_path}")
-        logger.warning("Scoring config file not found at %s; using built-in defaults.", resolved_path)
-        return ScoringConfig()
+            raise FileNotFoundError(f"Config file not found: {resolved_path}")
+        logger.warning("Config file not found at %s; using built-in defaults.", resolved_path)
+        return model_cls()
 
     with resolved_path.open("r", encoding="utf-8") as f:
         raw_data = yaml.safe_load(f)
 
     if raw_data is None:
-        return ScoringConfig()
+        return model_cls()
     if not isinstance(raw_data, dict):
-        raise ValueError(f"Scoring config root must be a YAML mapping, got {type(raw_data).__name__}")
+        raise ValueError(f"Config root must be a YAML mapping, got {type(raw_data).__name__}")
 
-    return ScoringConfig.model_validate(raw_data)
+    return model_cls.model_validate(raw_data)
+
+
+def load_scoring_config(config_path: str | Path | None = None) -> ScoringConfig:
+    return _load_yaml_model(
+        ScoringConfig,
+        default_path=get_settings().resolved_scoring_config_path,
+        config_path=config_path,
+    )
+
+
+def load_jd_config(config_path: str | Path | None = None) -> JDConfig:
+    return _load_yaml_model(
+        JDConfig,
+        default_path=get_settings().resolved_jd_config_path,
+        config_path=config_path,
+    )
+
+
+def load_honeypot_config(config_path: str | Path | None = None) -> HoneypotConfig:
+    return _load_yaml_model(
+        HoneypotConfig,
+        default_path=get_settings().resolved_honeypot_config_path,
+        config_path=config_path,
+    )
 
 
 _scoring_config: ScoringConfig | None = None
+_jd_config: JDConfig | None = None
+_honeypot_config: HoneypotConfig | None = None
 
 
 def get_scoring_config() -> ScoringConfig:
-    """Return the cached ScoringConfig, loading it on first access."""
     global _scoring_config
     if _scoring_config is None:
         _scoring_config = load_scoring_config()
@@ -229,7 +415,38 @@ def get_scoring_config() -> ScoringConfig:
 
 
 def reload_scoring_config(config_path: str | Path | None = None) -> ScoringConfig:
-    """Reload and cache ScoringConfig from disk (or a custom path)."""
     global _scoring_config
     _scoring_config = load_scoring_config(config_path)
     return _scoring_config
+
+
+def get_jd_config() -> JDConfig:
+    global _jd_config
+    if _jd_config is None:
+        _jd_config = load_jd_config()
+    return _jd_config
+
+
+def reload_jd_config(config_path: str | Path | None = None) -> JDConfig:
+    global _jd_config
+    _jd_config = load_jd_config(config_path)
+    return _jd_config
+
+
+def get_honeypot_config() -> HoneypotConfig:
+    global _honeypot_config
+    if _honeypot_config is None:
+        _honeypot_config = load_honeypot_config()
+    return _honeypot_config
+
+
+def reload_honeypot_config(config_path: str | Path | None = None) -> HoneypotConfig:
+    global _honeypot_config
+    _honeypot_config = load_honeypot_config(config_path)
+    return _honeypot_config
+
+
+def reload_all_configs() -> None:
+    reload_scoring_config()
+    reload_jd_config()
+    reload_honeypot_config()

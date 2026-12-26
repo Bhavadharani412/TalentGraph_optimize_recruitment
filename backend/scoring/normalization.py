@@ -1,6 +1,6 @@
 """Mathematically consistent weight and score normalization without top-end clipping ties."""
 
-from app.config import get_scoring_config
+from backend.core.config_loader import get_scoring_config
 
 _cfg = get_scoring_config()
 DEFAULT_WEIGHTS = _cfg.factor_weights.as_tuple()
@@ -30,12 +30,7 @@ def combine_and_normalize_score(
     penalty_product: float,
     max_bonus: float | None = None,
 ) -> float:
-    """Combine weighted factors, bounded bonus, and penalties into [0.0, 1.0].
-
-    Dividing `(weighted_sum + bonus)` by `(1.0 + max_bonus)` keeps the pre-penalty
-    score strictly within `[0.0, 1.0]` without hard-clipping values above `1.0`,
-    preserving rank order and avoiding artificial ties among top candidates.
-    """
+    """Combine weighted factors, bounded bonus, and penalties into [0.0, 1.0]."""
     resolved_max_bonus = get_scoring_config().bonuses.max_bonus if max_bonus is None else max_bonus
     bounded_weighted = max(0.0, min(1.0, weighted_sum))
     bounded_bonus = max(0.0, min(resolved_max_bonus, bonus))

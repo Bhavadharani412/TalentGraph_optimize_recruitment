@@ -1,38 +1,28 @@
 import json
-import os
 import re
-import sys
 import time
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO_DIR = os.path.dirname(BACKEND_DIR)
-SAMPLE_PATH = os.path.join(
-    REPO_DIR,
-    "[PUB] India_runs_data_and_ai_challenge",
-    "India_runs_data_and_ai_challenge",
-    "sample_candidates.json",
-)
-
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
-
-import app.main as main_mod
-import scripts.ingest as ingest_mod
-from scoring.honeypot import is_honeypot
-from scoring.metrics import (
+from backend.app.main import app
+from backend.app.state import app_state
+from backend.core.settings import DatasetMode, get_settings
+from backend.data.ingestion import ingest_dataset
+from backend.scoring.honeypot import is_honeypot
+from backend.scoring.metrics import (
     CACHE_HITS_TOTAL,
     HONEYPOT_FLAGS_TOTAL,
     HTTP_REQUESTS_TOTAL,
 )
 
+SAMPLE_PATH = get_settings().resolved_sample_data_path
 
-def _seed_test_db(db_path: str) -> int:
-    with open(SAMPLE_PATH, "r", encoding="utf-8") as f:
+
+def _seed_test_db(db_path: Path, tmp_dir: Path) -> int:
+    with SAMPLE_PATH.open("r", encoding="utf-8") as f:
         samples = json.load(f)
 
-    # Inject a known honeypot candidate so api_filter and detector both trigger
     samples.append({
         "candidate_id": "CAND_HONEYPOT_999",
         "profile": {
@@ -59,44 +49,26 @@ def _seed_test_db(db_path: str) -> int:
         "redrob_signals": {"notice_period_days": 30, "willing_to_relocate": True},
     })
 
-    conn = ingest_mod.init_db(db_path)
-    cur = conn.cursor()
-    batch = []
-    hp_count = 0
-    for cand in samples:
-        hp, hp_reason = ingest_mod.is_honeypot(cand)
-        if hp:
-            hp_count += 1
-        sc, rsn = (0.0, f"Excluded: Honeypot ({hp_reason})") if hp else ingest_mod.evaluate_candidate(cand)
-        if sc is None:
-            sc = 0.0
-        p = cand.get("profile", {})
-        sig = cand.get("redrob_signals", {})
-        batch.append((
-            cand["candidate_id"], p.get("anonymized_name"), p.get("headline"), p.get("summary"),
-            p.get("location"), p.get("country"), p.get("years_of_experience", 0.0),
-            p.get("current_title"), p.get("current_company"), 1 if hp else 0,
-            hp_reason if hp else None, sc, rsn, sig.get("notice_period_days", 90),
-            1 if sig.get("willing_to_relocate") else 0, sig.get("last_active_date"),
-            sig.get("recruiter_response_rate", 0.0), sig.get("github_activity_score", -1.0),
-            json.dumps(cand),
-        ))
-    cur.executemany("INSERT OR REPLACE INTO candidates VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", batch)
-    conn.commit()
-    conn.close()
-    return hp_count
+    seeded_json = tmp_dir / "seeded_samples.json"
+    seeded_json.write_text(json.dumps(samples), encoding="utf-8")
+    summary = ingest_dataset(
+        mode=DatasetMode.SAMPLE,
+        db_path=db_path,
+        input_path=seeded_json,
+        compute_embeddings=False,
+    )
+    return summary["honeypot_count"]
 
 
 def test_metrics_endpoint_and_internal_security(tmp_path, monkeypatch):
-    db_path = str(tmp_path / "obs_candidates.db")
-    _seed_test_db(db_path)
+    db_path = tmp_path / "obs_candidates.db"
+    _seed_test_db(db_path, tmp_path)
 
-    main_mod.DB_PATH = db_path
-    main_mod.CANDIDATES_CACHE = []
-    main_mod.ensure_feedback_table()
-    main_mod.preprocess_candidates()
+    app_state.db_path = db_path
+    app_state.cache.clear()
+    app_state.load_cache()
 
-    client = TestClient(main_mod.app)
+    client = TestClient(app)
 
     # Trigger at least one candidate query so metrics are populated
     r = client.get("/api/candidates?page=1&limit=10")
@@ -123,16 +95,15 @@ def test_metrics_endpoint_and_internal_security(tmp_path, monkeypatch):
 
 
 def test_simulate_1000_requests_and_verify_counter_accuracy(tmp_path):
-    db_path = str(tmp_path / "obs_1000.db")
-    hp_in_db = _seed_test_db(db_path)
+    db_path = tmp_path / "obs_1000.db"
+    hp_in_db = _seed_test_db(db_path, tmp_path)
     assert hp_in_db >= 1
 
-    main_mod.DB_PATH = db_path
-    main_mod.CANDIDATES_CACHE = []
-    main_mod.ensure_feedback_table()
-    main_mod.preprocess_candidates()
+    app_state.db_path = db_path
+    app_state.cache.clear()
+    app_state.load_cache()
 
-    client = TestClient(main_mod.app)
+    client = TestClient(app)
 
     before_http_candidates = HTTP_REQUESTS_TOTAL.labels(
         method="GET", handler="/api/candidates", status="200"

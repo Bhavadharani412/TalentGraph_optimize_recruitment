@@ -1,24 +1,11 @@
 import json
-import os
-import sys
 import time
 
 import numpy as np
 
-BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO_DIR = os.path.dirname(BACKEND_DIR)
-SAMPLE_PATH = os.path.join(
-    REPO_DIR,
-    "[PUB] India_runs_data_and_ai_challenge",
-    "India_runs_data_and_ai_challenge",
-    "sample_candidates.json",
-)
-
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
-
-from eval.evaluate import evaluate_current_ranker
-from scoring.embeddings import (
+from backend.core.settings import get_settings
+from backend.eval.evaluate import evaluate_current_ranker
+from backend.scoring.embeddings import (
     DEFAULT_JD_QUERY,
     EMBEDDING_DIM,
     FaissCandidateIndex,
@@ -29,6 +16,8 @@ from scoring.embeddings import (
     semantic_similarity_texts,
     serialize_embedding,
 )
+
+SAMPLE_PATH = get_settings().resolved_sample_data_path
 
 
 def test_synonym_pairs_exceed_baseline_threshold():

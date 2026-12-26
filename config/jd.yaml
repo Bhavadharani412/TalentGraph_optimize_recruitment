@@ -1,0 +1,114 @@
+# Job description, embedding model, skill taxonomies, and domain expansion rules.
+
+role_title: "Senior AI Engineer"
+organization: "Redrob AI"
+
+embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
+embedding_dim: 384
+
+default_jd_query: >-
+  Senior AI Engineer building production dense embeddings retrieval, vector databases,
+  hybrid search, recommendation systems, information retrieval, ranking evaluation frameworks
+  with NDCG, MRR, MAP and A/B testing, deep learning frameworks PyTorch and TensorFlow,
+  and LLM fine-tuning in Python.
+
+engineering_title_keywords:
+  - engineer
+  - developer
+  - scientist
+  - researcher
+  - ml
+  - ai
+  - data
+  - architect
+
+services_companies:
+  - infosys
+  - wipro
+  - tcs
+  - tata consultancy services
+  - capgemini
+  - hcl
+  - mindtree
+  - accenture
+  - cognizant
+  - tech mahindra
+  - mphasis
+  - genpact
+  - genpact ai
+
+skills_taxonomy:
+  embeddings:
+    - sentence transformers
+    - embeddings
+    - semantic search
+    - vector search
+    - vector representations
+  vector_db:
+    - pinecone
+    - faiss
+    - weaviate
+    - milvus
+    - qdrant
+    - pgvector
+    - elasticsearch
+    - opensearch
+  eval_keywords:
+    - ndcg
+    - mrr
+    - map
+    - a/b test
+    - ab test
+    - offline evaluation
+    - evaluation framework
+  nice_to_haves:
+    - lora
+    - qlora
+    - peft
+    - xgboost
+    - learning-to-rank
+    - distributed systems
+    - inference optimization
+  semantic_ml_equiv:
+    - recommendation systems
+    - haystack
+    - rag
+    - information retrieval
+    - fine-tuning llms
+    - hugging face transformers
+  cv_speech:
+    - computer vision
+    - image classification
+    - yolo
+    - speech recognition
+    - tts
+    - diffusion models
+  nlp_ir:
+    - nlp
+    - information retrieval
+    - semantic search
+    - rag
+  pre_llm_ml:
+    - machine learning
+    - deep learning
+    - nlp
+    - sentence transformers
+    - tensorflow
+    - pytorch
+    - scikit-learn
+
+domain_expansions:
+  - pattern: '(?<!\w)(?:react|vue|vue\.js|angular|next\.js|tailwind|css|html|redux|webpack|frontend)(?!\w)'
+    description: "frontend web UI development user interface engineering"
+  - pattern: '(?<!\w)(?:pytorch|tensorflow|keras|deep learning|neural network|cnn|gans)(?!\w)'
+    description: "deep learning frameworks neural networks machine learning models"
+  - pattern: '(?<!\w)(?:faiss|pinecone|weaviate|milvus|qdrant|pgvector|opensearch|elasticsearch|vector database|vector search)(?!\w)'
+    description: "vector database dense retrieval similarity search indexing"
+  - pattern: '(?<!\w)(?:sentence transformers|embeddings|semantic search|information retrieval|recommendation systems|bm25|haystack|rag)(?!\w)'
+    description: "dense embeddings semantic search information retrieval recommendation ranking systems"
+  - pattern: '(?<!\w)(?:lora|qlora|peft|fine-tuning llms|hugging face transformers|llm)(?!\w)'
+    description: "large language model fine-tuning transformer adaptation"
+  - pattern: '(?<!\w)(?:ndcg|mrr|map|a/b test|ab test|offline evaluation|evaluation framework)(?!\w)'
+    description: "ranking evaluation metrics offline benchmark A/B testing"
+  - pattern: '(?<!\w)(?:kubeflow|mlops|bentoml|mlflow|weights & biases)(?!\w)'
+    description: "MLOps machine learning model deployment production serving"

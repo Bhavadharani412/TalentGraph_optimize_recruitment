@@ -1,6 +1,8 @@
 # Scoring configuration for TalentGraph hybrid candidate evaluation.
-# All weights, thresholds, boundaries, location multipliers, and penalties
-# can be tuned here without modifying Python source code.
+# All weights, thresholds, boundaries, location multipliers, reference date,
+# and penalties are controlled here without modifying Python source code.
+
+ref_date: "2026-06-28"
 
 hybrid:
   semantic_weight: 0.156

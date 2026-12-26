@@ -19,17 +19,20 @@ from typing import Any, Callable, Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from backend.core.settings import get_settings
+
 from .embeddings import DEFAULT_JD_QUERY
 from .scoring import generate_reasoning
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
-DEFAULT_OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
-DEFAULT_LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "30.0"))
-DEFAULT_TOP_K_LIMIT = int(os.getenv("LLM_EXPLAIN_TOP_K", "20"))
-DEFAULT_RATE_LIMIT_MAX_CALLS = int(os.getenv("LLM_RATE_LIMIT_MAX_CALLS", "10"))
-DEFAULT_RATE_LIMIT_WINDOW_SECONDS = float(os.getenv("LLM_RATE_LIMIT_WINDOW_SECONDS", "60.0"))
+_settings = get_settings()
+DEFAULT_OLLAMA_BASE_URL = _settings.ollama_base_url
+DEFAULT_OLLAMA_MODEL = _settings.ollama_model
+DEFAULT_LLM_TIMEOUT_SECONDS = _settings.llm_timeout_seconds
+DEFAULT_TOP_K_LIMIT = _settings.llm_explain_top_k
+DEFAULT_RATE_LIMIT_MAX_CALLS = _settings.llm_rate_limit_max_calls
+DEFAULT_RATE_LIMIT_WINDOW_SECONDS = _settings.llm_rate_limit_window_seconds
 
 
 class StructuredReasoning(BaseModel):
